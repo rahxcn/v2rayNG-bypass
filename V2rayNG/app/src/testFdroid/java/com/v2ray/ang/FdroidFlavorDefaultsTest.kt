@@ -11,6 +11,7 @@ class FdroidFlavorDefaultsTest {
     fun defaultAllowBypass_isFalseInFdroidFlavor() {
         assertFalse(BuildConfig.ALLOW_BYPASS_DEFAULT)
         assertFalse(AppConfig.DEFAULT_VPN_ALLOW_BYPASS)
+        assertFalse(AppConfig.DEFAULT_VPN_EXCLUDE_SYSTEM_UIDS)
     }
 
     @Test

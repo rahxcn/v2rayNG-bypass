@@ -597,6 +597,8 @@
     <string name="connection_connected_tv">Connected</string>
     <string name="title_pref_vpn_allow_bypass">Allow apps to bypass VPN</string>
     <string name="summary_pref_vpn_allow_bypass">Mark the VPN bypassable so apps and system services (such as Wi-Fi Calling / Backup Calling) can explicitly bind another network instead of tun0. Unbound app traffic still follows VPN rules; Android Lockdown VPN blocks direct connections.</string>
+    <string name="title_pref_vpn_exclude_system_uids">Exclude native system &amp; IMS UIDs</string>
+    <string name="summary_pref_vpn_exclude_system_uids">Route eligible user-app-ID (&gt;= 10000) packages via an allowlist so native system daemons (app ID &lt; 10000) and named IMS packages (plus shared-UID siblings) stay outside tun0. Explicit allowlists keep your selection with excluded UIDs stripped. Android Lockdown VPN blocks non-exempt excluded apps regardless of this setting.</string>
     <string name="switch_show_system_apps">Show system apps</string>
     <string name="menu_item_protect_system_ims">Protect system &amp; IMS apps</string>
     <plurals name="toast_per_app_protect_updated">
@@ -605,4 +607,6 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">System &amp; IMS packages are already protected</string>
     <string name="toast_per_app_protect_empty_allowlist">Select at least one user app first in allowlist mode</string>
+    <string name="toast_vpn_empty_effective_allowlist">VPN policy could not be applied: no eligible installed apps remain to route</string>
+    <string name="toast_vpn_package_inventory_failed">VPN policy could not be applied: failed to query installed apps</string>
 </resources>

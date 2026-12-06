@@ -603,4 +603,8 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">Os pacotes do sistema e IMS já estão protegidos</string>
     <string name="toast_per_app_protect_empty_allowlist">Selecione pelo menos um app de usuário primeiro no modo lista de permissão</string>
+    <string name="title_pref_vpn_exclude_system_uids">Excluir UIDs nativos de sistema e IMS</string>
+    <string name="summary_pref_vpn_exclude_system_uids">Roteia pacotes elegíveis com app ID de usuário (&gt;= 10000) por lista de permissão para manter daemons nativos do sistema (app ID &lt; 10000) e pacotes IMS nomeados (e irmãos com mesmo UID) fora da tun0. Listas de permissão explícitas mantêm sua seleção removendo os UIDs excluídos. O modo VPN de bloqueio do Android bloqueia apps não isentos independentemente desta opção.</string>
+    <string name="toast_vpn_empty_effective_allowlist">Não foi possível aplicar a política de VPN: não restou nenhum app instalado elegível para rotear</string>
+    <string name="toast_vpn_package_inventory_failed">Não foi possível aplicar a política de VPN: falha ao consultar os apps instalados</string>
 </resources>

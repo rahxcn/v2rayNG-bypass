@@ -604,4 +604,8 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">সিস্টেম &amp; IMS প্যাকেজ ইতিমধ্যেই সুরক্ষিত</string>
     <string name="toast_per_app_protect_empty_allowlist">অ্যালাউলিস্ট মোডে প্রথমে অন্তত একটি ব্যবহারকারীর অ্যাপ নির্বাচন করুন</string>
+    <string name="title_pref_vpn_exclude_system_uids">নেটিভ সিস্টেম ও IMS UID বাদ দিন</string>
+    <string name="summary_pref_vpn_exclude_system_uids">যোগ্য ব্যবহারকারী-অ্যাপ-আইডি (&gt;= 10000) প্যাকেজগুলো অ্যালাউলিস্টের মাধ্যমে রাউট করে যাতে নেটিভ সিস্টেম ডেমন (অ্যাপ আইডি &lt; 10000) এবং নির্দিষ্ট IMS প্যাকেজ (ও একই UID-এর অন্যান্য প্যাকেজ) tun0-এর বাইরে থাকে। স্পষ্ট অ্যালাউলিস্ট বাদ দেওয়া UID সরিয়ে আপনার নির্বাচন রাখে। Android লকডাউন VPN এই সেটিং নির্বিশেষে ছাড়বিহীন অ্যাপ ব্লক করে।</string>
+    <string name="toast_vpn_empty_effective_allowlist">VPN নীতি প্রয়োগ করা যায়নি: রাউট করার মতো কোনো যোগ্য ইনস্টলকৃত অ্যাপ অবশিষ্ট নেই</string>
+    <string name="toast_vpn_package_inventory_failed">VPN নীতি প্রয়োগ করা যায়নি: ইনস্টলকৃত অ্যাপের তালিকা পড়তে ব্যর্থ</string>
 </resources>

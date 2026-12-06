@@ -616,4 +616,8 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">حزم النظام وIMS محمية بالفعل</string>
     <string name="toast_per_app_protect_empty_allowlist">اختر تطبيق مستخدم واحدًا على الأقل أولاً في وضع القائمة البيضاء</string>
+    <string name="title_pref_vpn_exclude_system_uids">استبعاد معرّفات النظام وIMS</string>
+    <string name="summary_pref_vpn_exclude_system_uids">توجيه الحزم المؤهلة ذات معرّف تطبيق المستخدم (&gt;= 10000) عبر قائمة سماح بحيث تبقى خدمات النظام (معرّف تطبيق &lt; 10000) وحزم IMS المحددة (والحزم المشتركة بنفس المعرّف) خارج tun0. تحفظ القائمة البيضاء الصريحة اختيارك بعد إزالة المعرّفات المستبعدة. يحظر قفل VPN في Android التطبيقات غير المعفاة بغض النظر عن هذا الإعداد.</string>
+    <string name="toast_vpn_empty_effective_allowlist">تعذر تطبيق سياسة VPN: لم تبقَ تطبيقات مثبتة مؤهلة للتوجيه</string>
+    <string name="toast_vpn_package_inventory_failed">تعذر تطبيق سياسة VPN: فشل الاستعلام عن التطبيقات المثبتة</string>
 </resources>

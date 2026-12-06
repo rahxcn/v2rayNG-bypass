@@ -122,6 +122,10 @@ class MainViewModel(
                     safeIntent.getStringExtra("content")
                 )
 
+                AppConfig.MSG_STATE_RECONFIGURE_FAILURE -> MainServiceEvent.StateReconfigureFailure(
+                    safeIntent.getStringExtra("content")
+                )
+
                 AppConfig.MSG_STATE_STOP_SUCCESS -> MainServiceEvent.StateStopSuccess
                 AppConfig.MSG_MEASURE_DELAY_RESULT -> safeIntent
                     .serializable<ConnectionTestResult>("content")
@@ -245,6 +249,14 @@ class MainViewModel(
                     toastError(R.string.toast_services_failure)
                 }
                 updateRunningState(false)
+            }
+
+            is MainServiceEvent.StateReconfigureFailure -> {
+                if (!event.message.isNullOrBlank()) {
+                    toastError(event.message)
+                } else {
+                    toastError(R.string.toast_services_failure)
+                }
             }
 
             MainServiceEvent.StateStopSuccess -> updateRunningState(false)

@@ -12,7 +12,8 @@ object SettingsChangeManager {
     private val restartService = AtomicBoolean(false)
     private val setupGroupTab = AtomicBoolean(false)
 
-    // Keys that affect only UI behavior and do not require core service restart.
+    // Keys that affect only UI behavior or are applied live via MSG_STATE_RECONFIGURE_VPN
+    // without requiring a full stop/start core restart.
     private val uiOnlyKeys = setOf(
         AppConfig.PREF_CONFIRM_REMOVE,
         AppConfig.PREF_DOUBLE_COLUMN_DISPLAY,
@@ -21,6 +22,8 @@ object SettingsChangeManager {
         AppConfig.PREF_UI_MODE_NIGHT,
         AppConfig.PREF_DYNAMIC_COLOR,
         AppConfig.PREF_IS_BOOTED,
+        AppConfig.PREF_VPN_ALLOW_BYPASS,
+        AppConfig.PREF_VPN_EXCLUDE_SYSTEM_UIDS,
     )
 
     /**

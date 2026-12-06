@@ -46,6 +46,10 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
         toastError(R.string.toast_system_vpn_settings_unavailable)
     }
 
+    fun reportReconfigureFailure(message: String) {
+        toastError(message)
+    }
+
     /**
      * Checks for root access and requests it if necessary.
      * Updates [isLoading] during the process.

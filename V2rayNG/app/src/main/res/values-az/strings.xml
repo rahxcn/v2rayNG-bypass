@@ -606,4 +606,8 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">Sistem &amp; IMS paketləri artıq qorunur</string>
     <string name="toast_per_app_protect_empty_allowlist">İcazə siyahısı rejimində əvvəlcə ən azı bir istifadəçi tətbiqi seçin</string>
+    <string name="title_pref_vpn_exclude_system_uids">Sistem &amp; IMS UID-lərini istisna et</string>
+    <string name="summary_pref_vpn_exclude_system_uids">Uyğun istifadəçi tətbiq ID-li (&gt;= 10000) paketləri icazə siyahısı ilə yönləndirir ki, sistem xidmətləri (tətbiq ID &lt; 10000) və göstərilən IMS paketləri (eyni UID-li paketlərlə birlikdə) tun0 xaricində qalsın. Açıq icazə siyahısı istisna edilən UID-lər çıxılmaqla seçiminizi qoruyur. Android VPN kilidləmə rejimi bu parametrdən asılı olmayaraq istisna edilməmiş tətbiqləri bloklayır.</string>
+    <string name="toast_vpn_empty_effective_allowlist">VPN siyasəti tətbiq edilə bilmədi: yönləndirmək üçün uyğun quraşdırılmış tətbiq qalmadı</string>
+    <string name="toast_vpn_package_inventory_failed">VPN siyasəti tətbiq edilə bilmədi: quraşdırılmış tətbiqlər sorğulanarkən xəta baş verdi</string>
 </resources>

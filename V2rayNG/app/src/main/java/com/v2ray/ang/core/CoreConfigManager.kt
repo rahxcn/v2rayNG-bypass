@@ -30,10 +30,33 @@ object CoreConfigManager {
 
     //region get config function
 
+    data class BackendOverride(
+        val vpnMode: Boolean,
+        val useHevTun: Boolean,
+        val rootMode: Boolean
+    )
+
+    private val activeBackendOverride = ThreadLocal<BackendOverride?>()
+
+    private fun isVpnModeEffective(): Boolean =
+        activeBackendOverride.get()?.vpnMode ?: SettingsManager.isVpnMode()
+
+    private fun isUsingHevTunEffective(): Boolean =
+        activeBackendOverride.get()?.useHevTun ?: SettingsManager.isUsingHevTun()
+
+    private fun isRootModeEffective(): Boolean =
+        activeBackendOverride.get()?.rootMode ?: SettingsManager.isRootMode()
+
     /**
      * Build the runtime configuration for normal startup.
      */
-    fun getV2rayConfig(context: Context, guid: String): ConfigResult {
+    fun getV2rayConfig(
+        context: Context,
+        guid: String,
+        backendOverride: BackendOverride? = null
+    ): ConfigResult {
+        val previousOverride = activeBackendOverride.get()
+        activeBackendOverride.set(backendOverride)
         try {
             val configContext = CoreConfigContextBuilder.build(context, guid)
                 ?: return ConfigResult(
@@ -52,6 +75,8 @@ object CoreConfigManager {
                 guid = guid,
                 errorMessage = "Failed to get V2ray config: ${e.message ?: e.javaClass.simpleName}"
             )
+        } finally {
+            activeBackendOverride.set(previousOverride)
         }
     }
 
@@ -510,17 +535,17 @@ object CoreConfigManager {
     //region some sub function
 
     private fun needTun(): Boolean {
-        return SettingsManager.isVpnMode() && !SettingsManager.isUsingHevTun()
+        return isVpnModeEffective() && !isUsingHevTunEffective()
     }
 
     /**
      * Configure inbound listeners and related runtime options.
      */
     private fun configureInbounds(v2rayConfig: V2rayConfig) {
-        val vpn = SettingsManager.isVpnMode()
-        val useHev = SettingsManager.isUsingHevTun()
+        val vpn = isVpnModeEffective()
+        val useHev = isUsingHevTunEffective()
         val forcedByHev = vpn && useHev
-        val forcedBySocksRoot = SettingsManager.isRootMode()
+        val forcedBySocksRoot = isRootModeEffective()
                 || MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_LAN_SHARING)
 
         val enableLocalProxy = forcedByHev || forcedBySocksRoot || MmkvManager.decodeSettingsBool(AppConfig.PREF_ENABLE_LOCAL_PROXY, true)
@@ -659,8 +684,8 @@ object CoreConfigManager {
             )
         }
 
-        if (SettingsManager.isVpnMode()) {
-            if (SettingsManager.isUsingHevTun()) {
+        if (isVpnModeEffective()) {
+            if (isUsingHevTunEffective()) {
                 //hev-socks5-tunnel dns routing
                 v2rayConfig.routing.rules.add(
                     0, V2rayConfig.RoutingBean.RulesBean(
@@ -702,7 +727,7 @@ object CoreConfigManager {
      * Independent of the local-DNS toggle, which is not exposed for root mode.
      */
     private fun configureRootModeDns(v2rayConfig: V2rayConfig) {
-        if (!SettingsManager.isRootMode()) return
+        if (!isRootModeEffective()) return
 
         if (v2rayConfig.routing.rules.none { it.outboundTag == "dns-out" && it.port == "53" }) {
             v2rayConfig.routing.rules.add(

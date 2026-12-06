@@ -9,6 +9,7 @@ import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.ui.mobile.AppSelection
 import com.v2ray.ang.util.AppManagerUtil
 import com.v2ray.ang.util.HttpUtil
@@ -66,7 +67,7 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
             currentSelection + packageName
         }
         if (replaceBlacklist(newSelection)) {
-            SettingsChangeManager.makeRestartService()
+            requestVpnReconfigure()
         }
     }
 
@@ -91,6 +92,7 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
         if (_perAppProxyEnabled.value != enabled) {
             _perAppProxyEnabled.value = enabled
             MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, enabled)
+            requestVpnReconfigure()
         }
     }
 
@@ -98,7 +100,7 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
         if (_bypassApps.value != enabled) {
             _bypassApps.value = enabled
             MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, enabled)
-            SettingsChangeManager.makeRestartService()
+            requestVpnReconfigure()
         }
     }
 
@@ -224,7 +226,7 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
                             return@launchLoading
                         }
                         if (_perAppProxyEnabled.value) {
-                            SettingsChangeManager.makeRestartService()
+                            requestVpnReconfigure()
                         }
                         toastSuccess(
                             localizedContext.resources.getQuantityString(
@@ -340,8 +342,35 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
         return true
     }
 
+    fun syncFromStorageAndReportFailure(message: String?) {
+        _perAppProxyEnabled.value = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false)
+        _bypassApps.value = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS, false)
+        _blacklist.value = loadBlacklist()
+        appsAll?.let { current ->
+            appsAll = sortApps(current)
+            _displayedApps.value = applyFilter(currentQuery)
+        }
+        if (!message.isNullOrBlank()) {
+            toastError(message)
+        }
+    }
+
     private fun enablePerAppProxyAndRestart() {
-        setPerAppProxyEnabled(true)
-        SettingsChangeManager.makeRestartService()
+        if (!_perAppProxyEnabled.value) {
+            _perAppProxyEnabled.value = true
+            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, true)
+        }
+        requestVpnReconfigure()
+    }
+
+    private fun requestVpnReconfigure() {
+        val isVpnMode = MmkvManager.decodeSettingsString(AppConfig.PREF_MODE, AppConfig.VPN) == AppConfig.VPN &&
+            !MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_MODE_ENABLE, false)
+        if (isVpnMode) {
+            MmkvManager.bumpVpnPolicyRevision()
+            MessageHelper.sendMsg2Service(app, AppConfig.MSG_STATE_RECONFIGURE_VPN, "")
+        } else {
+            SettingsChangeManager.makeRestartService()
+        }
     }
 }

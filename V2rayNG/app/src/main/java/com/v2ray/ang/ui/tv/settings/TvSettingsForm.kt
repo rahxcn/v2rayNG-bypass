@@ -1,15 +1,22 @@
 package com.v2ray.ang.ui.tv.settings
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.R
@@ -18,8 +25,10 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.MmkvManager.rememberMmkvBool
 import com.v2ray.ang.handler.MmkvManager.rememberMmkvString
 import com.v2ray.ang.handler.SettingsChangeManager
+import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.root.RootManager
 import com.v2ray.ang.ui.mobile.compose.ThemeManager
+import com.v2ray.ang.util.Utils
 import com.v2ray.ang.vm.SettingsViewModel
 
 @Composable
@@ -29,6 +38,7 @@ internal fun TvSettingsRows.TvSettingsForm(
     onModeHelpClicked: () -> Unit,
     onSystemVpnSettingsClicked: () -> Unit
 ) {
+    val context = LocalContext.current
     var uiSettingsExpanded by rememberSaveable { mutableStateOf(true) }
     var vpnSettingsExpanded by rememberSaveable { mutableStateOf(true) }
     var coreSettingsExpanded by rememberSaveable { mutableStateOf(true) }
@@ -44,6 +54,7 @@ internal fun TvSettingsRows.TvSettingsForm(
     var vpnDns by rememberMmkvString(AppConfig.PREF_VPN_DNS, "")
     var vpnBypassLan by rememberMmkvString(AppConfig.PREF_VPN_BYPASS_LAN, AppConfig.DEFAULT_VPN_BYPASS_LAN)
     var vpnAllowBypass by rememberMmkvBool(AppConfig.PREF_VPN_ALLOW_BYPASS, AppConfig.DEFAULT_VPN_ALLOW_BYPASS)
+    var vpnExcludeSystemUids by rememberMmkvBool(AppConfig.PREF_VPN_EXCLUDE_SYSTEM_UIDS, AppConfig.DEFAULT_VPN_EXCLUDE_SYSTEM_UIDS)
     var vpnInterfaceAddress by rememberMmkvString(AppConfig.PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX, "0")
     var vpnMtu by rememberMmkvString(AppConfig.PREF_VPN_MTU, "")
 
@@ -121,6 +132,38 @@ internal fun TvSettingsRows.TvSettingsForm(
         if (!dynamicColorSupported && dynamicColor) {
             dynamicColor = false
             ThemeManager.setDynamicColorEnabled(false)
+        }
+    }
+
+    DisposableEffect(context, viewModel) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.getIntExtra("key", 0) != AppConfig.MSG_STATE_RECONFIGURE_FAILURE) return
+                vpnAllowBypass = MmkvManager.decodeSettingsBool(
+                    AppConfig.PREF_VPN_ALLOW_BYPASS,
+                    AppConfig.DEFAULT_VPN_ALLOW_BYPASS
+                )
+                vpnExcludeSystemUids = MmkvManager.decodeSettingsBool(
+                    AppConfig.PREF_VPN_EXCLUDE_SYSTEM_UIDS,
+                    AppConfig.DEFAULT_VPN_EXCLUDE_SYSTEM_UIDS
+                )
+                val message = intent.getStringExtra("content")
+                if (!message.isNullOrBlank()) {
+                    viewModel.reportReconfigureFailure(message)
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY),
+            Utils.receiverFlags()
+        )
+        onDispose {
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -273,7 +316,24 @@ internal fun TvSettingsRows.TvSettingsForm(
             summary = stringResource(R.string.summary_pref_vpn_allow_bypass),
             checked = vpnAllowBypass,
             enabled = isVpn && !enableRootMode,
-            onCheckedChange = { vpnAllowBypass = it }
+            onCheckedChange = {
+                vpnAllowBypass = it
+                MmkvManager.encodeSettings(AppConfig.PREF_VPN_ALLOW_BYPASS, it)
+                MmkvManager.bumpVpnPolicyRevision()
+                MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_RECONFIGURE_VPN, "")
+            }
+        )
+        SwitchRow(
+            title = stringResource(R.string.title_pref_vpn_exclude_system_uids),
+            summary = stringResource(R.string.summary_pref_vpn_exclude_system_uids),
+            checked = vpnExcludeSystemUids,
+            enabled = isVpn && !enableRootMode,
+            onCheckedChange = {
+                vpnExcludeSystemUids = it
+                MmkvManager.encodeSettings(AppConfig.PREF_VPN_EXCLUDE_SYSTEM_UIDS, it)
+                MmkvManager.bumpVpnPolicyRevision()
+                MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_RECONFIGURE_VPN, "")
+            }
         )
         ListRow(
             titleRes = R.string.title_pref_vpn_interface_address,

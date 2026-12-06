@@ -610,4 +610,8 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">Системные и IMS-пакеты уже защищены</string>
     <string name="toast_per_app_protect_empty_allowlist">В режиме белого списка выберите хотя бы одно пользовательское приложение</string>
+    <string name="title_pref_vpn_exclude_system_uids">Исключать системные и IMS UID</string>
+    <string name="summary_pref_vpn_exclude_system_uids">Направлять подходящие пакеты с app ID &gt;= 10000 через белый список, чтобы системные демоны (app ID &lt; 10000) и указанные IMS-пакеты (включая пакеты с общим UID) оставались вне tun0. В режиме явного белого списка сохраняется ваш выбор за вычетом исключённых UID. Блокировка без VPN в Android блокирует неисключённые приложения независимо от этой настройки.</string>
+    <string name="toast_vpn_empty_effective_allowlist">Не удалось применить политику VPN: не осталось подходящих установленных приложений</string>
+    <string name="toast_vpn_package_inventory_failed">Не удалось применить политику VPN: ошибка чтения списка установленных приложений</string>
 </resources>

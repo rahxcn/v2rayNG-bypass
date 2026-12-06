@@ -601,4 +601,8 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">Các gói hệ thống &amp; IMS đã được bảo vệ</string>
     <string name="toast_per_app_protect_empty_allowlist">Chọn ít nhất một ứng dụng người dùng trước ở chế độ danh sách cho phép</string>
+    <string name="title_pref_vpn_exclude_system_uids">Loại trừ UID hệ thống &amp; IMS</string>
+    <string name="summary_pref_vpn_exclude_system_uids">Định tuyến các gói có app ID người dùng (&gt;= 10000) qua danh sách cho phép để dịch vụ hệ thống (app ID &lt; 10000) và các gói IMS được chỉ định (cùng gói chung UID) nằm ngoài tun0. Danh sách cho phép tường minh vẫn giữ lựa chọn của bạn sau khi lọc UID loại trừ. VPN khóa của Android vẫn chặn các ứng dụng không được miễn trừ.</string>
+    <string name="toast_vpn_empty_effective_allowlist">Không thể áp dụng chính sách VPN: không còn ứng dụng hợp lệ nào để định tuyến</string>
+    <string name="toast_vpn_package_inventory_failed">Không thể áp dụng chính sách VPN: không thể truy vấn danh sách ứng dụng đã cài đặt</string>
 </resources>

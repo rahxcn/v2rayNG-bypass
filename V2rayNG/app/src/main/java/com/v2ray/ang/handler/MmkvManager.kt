@@ -927,6 +927,12 @@ object MmkvManager {
         return settingsStorage.decodeLong(key, defaultValue)
     }
 
+    fun bumpVpnPolicyRevision(): Long {
+        val next = decodeSettingsLong(com.v2ray.ang.AppConfig.PREF_VPN_POLICY_REVISION, 0L) + 1L
+        encodeSettings(com.v2ray.ang.AppConfig.PREF_VPN_POLICY_REVISION, next)
+        return next
+    }
+
     /**
      * Decodes the settings float.
      *

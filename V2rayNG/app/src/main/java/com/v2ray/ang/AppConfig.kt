@@ -33,6 +33,9 @@ object AppConfig {
     const val PREF_VPN_BYPASS_LAN = "pref_vpn_bypass_lan"
     const val PREF_VPN_ALLOW_BYPASS = "pref_vpn_allow_bypass"
     const val DEFAULT_VPN_ALLOW_BYPASS = BuildConfig.ALLOW_BYPASS_DEFAULT
+    const val PREF_VPN_EXCLUDE_SYSTEM_UIDS = "pref_vpn_exclude_system_uids"
+    const val DEFAULT_VPN_EXCLUDE_SYSTEM_UIDS = BuildConfig.ALLOW_BYPASS_DEFAULT
+    const val PREF_VPN_POLICY_REVISION = "pref_vpn_policy_revision"
     const val PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX = "pref_vpn_interface_address_config_index"
     const val PREF_VPN_MTU = "pref_vpn_mtu"
     const val PREF_ROUTING_DOMAIN_STRATEGY = "pref_routing_domain_strategy"
@@ -201,6 +204,8 @@ object AppConfig {
     const val MSG_STATE_STOP = 4
     const val MSG_STATE_STOP_SUCCESS = 41
     const val MSG_STATE_RESTART = 5
+    const val MSG_STATE_RECONFIGURE_VPN = 51
+    const val MSG_STATE_RECONFIGURE_FAILURE = 52
     const val MSG_MEASURE_DELAY = 6
     const val MSG_MEASURE_DELAY_RESULT = 61
     const val MSG_MEASURE_DELAY_CANCEL = 62

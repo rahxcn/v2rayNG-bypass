@@ -594,6 +594,8 @@
     <string name="connection_connected_tv">已連線</string>
     <string name="title_pref_vpn_allow_bypass">允許應用程式繞過 VPN</string>
     <string name="summary_pref_vpn_allow_bypass">將 VPN 標記為可繞過，允許應用程式與系統服務（如 Wi-Fi 通話 / 備用通話）明確繫結其他網路而非 tun0。未繫結的一般流量仍遵循 VPN 規則；開啟 Android 鎖定 VPN 會阻擋直連。</string>
+    <string name="title_pref_vpn_exclude_system_uids">排除底層系統與 IMS UID</string>
+    <string name="summary_pref_vpn_exclude_system_uids">透過白名單路由符合條件的使用者應用 ID（&gt;= 10000）套件，讓底層系統背景服務（應用 ID &lt; 10000）與已登錄的 IMS 套件（含同 UID 關聯套件）維持在 tun0 之外。明確白名單模式下仍保留您的選擇並移除受保護 UID。開啟 Android 鎖定 VPN 會阻擋非豁免的排除應用程式。</string>
     <string name="switch_show_system_apps">顯示系統應用程式</string>
     <string name="menu_item_protect_system_ims">保護系統與 IMS 應用程式</string>
     <plurals name="toast_per_app_protect_updated">
@@ -601,4 +603,6 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">系統與 IMS 套件已受保護</string>
     <string name="toast_per_app_protect_empty_allowlist">白名單模式下請至少保留一個使用者應用程式</string>
+    <string name="toast_vpn_empty_effective_allowlist">無法套用 VPN 原則：沒有剩餘可路由的已安裝應用程式</string>
+    <string name="toast_vpn_package_inventory_failed">無法套用 VPN 原則：查詢已安裝應用程式清單失敗</string>
 </resources>

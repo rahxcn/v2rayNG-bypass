@@ -11,6 +11,7 @@ class BypassFlavorDefaultsTest {
     fun defaultAllowBypass_isTrueInBypassFlavor() {
         assertTrue(BuildConfig.ALLOW_BYPASS_DEFAULT)
         assertTrue(AppConfig.DEFAULT_VPN_ALLOW_BYPASS)
+        assertTrue(AppConfig.DEFAULT_VPN_EXCLUDE_SYSTEM_UIDS)
     }
 
     @Test

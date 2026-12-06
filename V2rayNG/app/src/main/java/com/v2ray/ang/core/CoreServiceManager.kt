@@ -43,6 +43,7 @@ import libv2ray.CoreController
 import libv2ray.ProcessFinder
 import java.lang.ref.SoftReference
 import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicLong
 
 object CoreServiceManager {
 
@@ -54,10 +55,29 @@ object CoreServiceManager {
     private var networkMonitor: NetworkMonitor? = null
     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val coreReloadLock = Any()
+    private val sessionGeneration = AtomicLong(0L)
+    private val latestHandoverToken = AtomicLong(0L)
+
     @Volatile
     private var isReloading = false
 
+    @Volatile
+    private var startedWithVpnMode = false
+
+    @Volatile
+    private var startedWithHevTun = false
+
+    @Volatile
+    private var startedWithRootMode = false
+
+    @Volatile
+    private var activeConfigGuid: String? = null
+
+    private var activeCoreConfigJson: String? = null
+
     /** Tun descriptor the core was started with, null in the proxy only and root run modes. */
+    @Volatile
     private var currentVpnInterface: ParcelFileDescriptor? = null
 
     var serviceControl: SoftReference<ServiceControl>? = null
@@ -72,10 +92,10 @@ object CoreServiceManager {
         }
 
     /**
-     * Checks if the V2Ray service is running.
-     * @return True if the service is running, false otherwise.
+     * Checks if the V2Ray service is running (including in-place reload transitions).
+     * @return True if the service is active, false otherwise.
      */
-    fun isRunning() = coreController.isRunning
+    fun isRunning() = coreController.isRunning || isReloading
 
     /**
      * Gets the name of the currently running server.
@@ -120,24 +140,49 @@ object CoreServiceManager {
         mFilter.addAction(Intent.ACTION_USER_PRESENT)
         ContextCompat.registerReceiver(service, mMsgReceive, mFilter, Utils.receiverFlags())
 
+        sessionGeneration.incrementAndGet()
         currentVpnInterface = vpnInterface
         launchCore(service, vpnInterface)
         startNetworkMonitor(service)
     }
 
     @Throws(Exception::class)
-    private fun launchCore(service: Service, vpnInterface: ParcelFileDescriptor?, isReload: Boolean = false) {
-        val guid = MmkvManager.getSelectServer() ?: error("No server selected")
-        val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
-
-        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
-        val result = CoreConfigManager.getV2rayConfig(service, guid)
-        LogUtil.d(AppConfig.TAG, result.content)
-        if (!result.status) {
-            error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
+    private fun launchCore(
+        service: Service,
+        vpnInterface: ParcelFileDescriptor?,
+        isReload: Boolean = false,
+        precomputedConfigJson: String? = null,
+        precomputedProfile: ProfileItem? = null
+    ) {
+        val config: ProfileItem
+        val configJson: String
+        if (precomputedConfigJson != null && precomputedProfile != null) {
+            config = precomputedProfile
+            configJson = precomputedConfigJson
+        } else {
+            val guid = MmkvManager.getSelectServer() ?: error("No server selected")
+            config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
+            LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
+            val result = CoreConfigManager.getV2rayConfig(service, guid)
+            if (!isReload) {
+                LogUtil.d(AppConfig.TAG, result.content)
+            }
+            if (!result.status) {
+                error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
+            }
+            activeConfigGuid = guid
+            configJson = result.content
         }
 
         currentConfig = config
+        if (!isReload) {
+            startedWithVpnMode = vpnInterface != null
+            startedWithHevTun = SettingsManager.isUsingHevTun()
+            startedWithRootMode = SettingsManager.isRootMode()
+            activeCoreConfigJson = configJson
+        } else {
+            activeCoreConfigJson = configJson
+        }
         var tunFd = vpnInterface?.fd ?: 0
         val dialerMode = BrowserDialerMode.from(config.browserDialerMode)
         val dialerAddr = if (dialerMode != null) {
@@ -145,7 +190,7 @@ object CoreServiceManager {
         } else {
             ""
         }
-        if (SettingsManager.isUsingHevTun()) {
+        if (startedWithHevTun) {
             tunFd = 0
         }
 
@@ -153,9 +198,9 @@ object CoreServiceManager {
         if (dialerAddr.isNotNullEmpty()) {
             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
         }
-        coreController.startLoop(result.content, tunFd)
+        coreController.startLoop(configJson, tunFd)
 
-        if (!isRunning()) {
+        if (!coreController.isRunning) {
             error("Core failed to start")
         }
 
@@ -193,16 +238,26 @@ object CoreServiceManager {
         connectionTestScope.coroutineContext.cancelChildren()
         val service = getService() ?: return false
 
+        // Invalidate any in-flight handover reload immediately without blocking the main thread on DNS.
+        sessionGeneration.incrementAndGet()
+        latestHandoverToken.incrementAndGet()
         networkMonitor?.unregister()
         networkMonitor = null
         currentVpnInterface = null
+        startedWithVpnMode = false
+        startedWithHevTun = false
+        startedWithRootMode = false
+        activeConfigGuid = null
+        activeCoreConfigJson = null
 
-        if (isRunning()) {
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    coreController.stopLoop()
-                } catch (e: Exception) {
-                    LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop", e)
+        CoroutineScope(Dispatchers.IO).launch {
+            synchronized(coreReloadLock) {
+                if (coreController.isRunning) {
+                    try {
+                        coreController.stopLoop()
+                    } catch (e: Exception) {
+                        LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop", e)
+                    }
                 }
             }
         }
@@ -236,43 +291,144 @@ object CoreServiceManager {
         if (networkMonitor != null) return
 
         val connectivity = service.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        networkMonitor = NetworkMonitor(
+        lateinit var monitor: NetworkMonitor
+        monitor = NetworkMonitor(
             connectivity = connectivity,
             onUnderlyingNetworksChanged = { networks -> serviceControl?.get()?.setUnderlyingNetworks(networks) },
-            onHandover = { reloadCore() },
-        ).also { it.register() }
+            onHandover = { reloadCore(originMonitor = monitor) },
+        )
+        networkMonitor = monitor
+        monitor.register()
+    }
+
+    /**
+     * Publishes a replacement VPN descriptor from [com.v2ray.ang.service.CoreVpnService].
+     * Serialized with [reloadCore] so a concurrent network handover never reads a closed FD.
+     * In HEV mode, Xray does not read the TUN FD directly so no core reload is needed.
+     * In native-TUN Xray mode, reloads core onto [vpnInterface] before returning so the caller
+     * can safely close the old descriptor afterwards.
+     */
+    fun updateVpnInterface(vpnInterface: ParcelFileDescriptor?): Boolean {
+        val gen = sessionGeneration.get()
+        synchronized(coreReloadLock) {
+            if (sessionGeneration.get() != gen) return false
+            currentVpnInterface = vpnInterface
+            if (!coreController.isRunning) return true
+            if (startedWithHevTun) return true
+            val cachedJson = activeCoreConfigJson ?: return false
+            val cachedProfile = currentConfig ?: return false
+            return swapCoreLocked(
+                expectedGeneration = gen,
+                expectedHandoverToken = null,
+                originMonitor = null,
+                configJson = cachedJson,
+                profile = cachedProfile,
+                sendFailureBroadcast = false
+            )
+        }
     }
 
     /**
      * Restarts the core in place after the upstream network changed: the service, the notification
      * and the VPN interface all stay up, so nothing of this is visible.
      *
-     * The config is rebuilt on purpose, outbound server domains are resolved while building it and
-     * an address resolved on a network that is gone can be unusable on the new one.
+     * The config is rebuilt outside [coreReloadLock] so Stop never blocks behind handover DNS
+     * lookups, and uses the active session's backend settings so unapplied Settings edits cannot
+     * break the running TUN or root SOCKS mode.
      *
      * @return True if the core is running again.
      */
-    private fun reloadCore(): Boolean {
-        if (isReloading) return false
+    private fun reloadCore(originMonitor: NetworkMonitor? = null): Boolean {
+        val gen = sessionGeneration.get()
+        val handoverToken = latestHandoverToken.incrementAndGet()
         val service = getService() ?: return false
-        if (!isRunning()) return false
+        if (originMonitor != null && originMonitor !== networkMonitor) return false
+        if (!coreController.isRunning) return false
+
+        val guid = activeConfigGuid ?: MmkvManager.getSelectServer()
+        val profile = (guid?.let { MmkvManager.decodeServerConfig(it) }) ?: currentConfig
+        if (guid == null || profile == null) {
+            LogUtil.w(AppConfig.TAG, "StartCore-Manager: Skipping handover reload; active profile unavailable")
+            return false
+        }
+
+        val backendOverride = CoreConfigManager.BackendOverride(
+            vpnMode = startedWithVpnMode,
+            useHevTun = startedWithHevTun,
+            rootMode = startedWithRootMode
+        )
+        val built = CoreConfigManager.getV2rayConfig(service, guid, backendOverride)
+        if (sessionGeneration.get() != gen || latestHandoverToken.get() != handoverToken) {
+            return false
+        }
+        if (!built.status) {
+            val message = built.errorMessage.ifBlank { "Failed to get V2Ray config" }
+            LogUtil.e(AppConfig.TAG, "StartCore-Manager: Handover config build failed: $message")
+            return false
+        }
+
+        synchronized(coreReloadLock) {
+            return swapCoreLocked(
+                expectedGeneration = gen,
+                expectedHandoverToken = handoverToken,
+                originMonitor = originMonitor,
+                configJson = built.content,
+                profile = profile,
+                sendFailureBroadcast = true
+            )
+        }
+    }
+
+    private fun swapCoreLocked(
+        expectedGeneration: Long,
+        expectedHandoverToken: Long?,
+        originMonitor: NetworkMonitor?,
+        configJson: String,
+        profile: ProfileItem,
+        sendFailureBroadcast: Boolean
+    ): Boolean {
+        if (sessionGeneration.get() != expectedGeneration) return false
+        if (expectedHandoverToken != null && latestHandoverToken.get() != expectedHandoverToken) return false
+        if (originMonitor != null && originMonitor !== networkMonitor) return false
+        val service = getService() ?: return false
+        if (!coreController.isRunning) return false
 
         return try {
             val tunFd = currentVpnInterface
-
             isReloading = true
             connectionTestScope.coroutineContext.cancelChildren()
-            LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload start...")
+            LogUtil.i(
+                AppConfig.TAG,
+                "StartCore-Manager: Core reload start (hevTun=$startedWithHevTun root=$startedWithRootMode)"
+            )
 
             coreController.stopLoop()
-            launchCore(service, tunFd, isReload = true)
+            // Once stopLoop() has run, only abort on session stop (sessionGeneration), not on a
+            // newer handover token: finishing launchCore() keeps the core running so the queued
+            // newer handover can immediately enter swapCoreLocked() and replace it cleanly.
+            if (sessionGeneration.get() != expectedGeneration) {
+                return false
+            }
+            launchCore(
+                service = service,
+                vpnInterface = tunFd,
+                isReload = true,
+                precomputedConfigJson = configJson,
+                precomputedProfile = profile
+            )
+            if (sessionGeneration.get() != expectedGeneration) {
+                coreController.stopLoop()
+                return false
+            }
 
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
             true
         } catch (e: Exception) {
             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
             LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to reload core: $message", e)
-            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+            if (sendFailureBroadcast && sessionGeneration.get() == expectedGeneration) {
+                MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+            }
             false
         } finally {
             isReloading = false
@@ -515,6 +671,12 @@ object CoreServiceManager {
                             pendingResult.finish()
                         }
                     }
+                }
+
+                AppConfig.MSG_STATE_RECONFIGURE_VPN -> {
+                    LogUtil.i(AppConfig.TAG, "StartCore-Manager: Reconfigure VPN")
+                    if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
+                    serviceControl.scheduleReconfigureVpn()
                 }
 
                 AppConfig.MSG_MEASURE_DELAY -> {

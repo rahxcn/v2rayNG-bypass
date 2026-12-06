@@ -604,4 +604,8 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">بسته‌یل سیستمی و IMS قبلاً محافظت وابیدن</string>
     <string name="toast_per_app_protect_empty_allowlist">تو حالت لیست مجاز اول لااقل یه برنامه کاربری انتخاب کنین</string>
+    <string name="title_pref_vpn_exclude_system_uids">استثنا کردن UIDیل سیستمی و IMS</string>
+    <string name="summary_pref_vpn_exclude_system_uids">بسته‌یل واجد شرایط وا شناسه برنامه کاربری (&gt;= 10000) نه وا لیست مجاز مسیر‌دهی اکنه تا سرویس‌یل سیستمی (شناسه برنامه &lt; 10000) و بسته‌یل IMS مشخص‌وابیده (و هم‌UIDیلشو) وِرِ دِرِ tun0 بمونن. تو لیست مجاز صریح، انتخاب خودتون بعد حذف UIDیل مستثنا حفظ ابوه. حالت قفل VPN اندروید بی‌توجه به ای تنظیم، برنامه‌یل غیرمعاف نه ابنده.</string>
+    <string name="toast_vpn_empty_effective_allowlist">سیاست VPN اعمال نوابید: هیچ برنامه نصب‌وابیده واجد شرایطی سی مسیردهی نمونده</string>
+    <string name="toast_vpn_package_inventory_failed">سیاست VPN اعمال نوابید: خوندن لیست برنامه‌یل نصب‌وابیده ناموفق بی</string>
 </resources>

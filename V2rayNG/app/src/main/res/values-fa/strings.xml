@@ -604,4 +604,8 @@
     </plurals>
     <string name="toast_per_app_protect_already_protected">بسته‌های سیستمی و IMS قبلاً محافظت شده‌اند</string>
     <string name="toast_per_app_protect_empty_allowlist">در حالت لیست مجاز حداقل یک برنامه کاربری انتخاب کنید</string>
+    <string name="title_pref_vpn_exclude_system_uids">استثنا کردن UIDهای سیستمی و IMS</string>
+    <string name="summary_pref_vpn_exclude_system_uids">بسته‌های واجد شرایط با شناسه برنامه کاربری (&gt;= 10000) را از طریق لیست مجاز مسیریابی می‌کند تا سرویس‌های سیستمی (شناسه برنامه &lt; 10000) و بسته‌های IMS مشخص‌شده (و بسته‌های هم‌UID) خارج از tun0 بمانند. در لیست مجاز صریح، انتخاب شما پس از حذف UIDهای مستثنا حفظ می‌شود. حالت قفل VPN اندروید بدون توجه به این گزینه، برنامه‌های غیرمعاف را مسدود می‌کند.</string>
+    <string name="toast_vpn_empty_effective_allowlist">اعمال سیاست VPN ممکن نشد: هیچ برنامه نصب‌شده واجد شرایطی برای مسیریابی باقی نمانده است</string>
+    <string name="toast_vpn_package_inventory_failed">اعمال سیاست VPN ممکن نشد: خطا در دریافت فهرست برنامه‌های نصب‌شده</string>
 </resources>

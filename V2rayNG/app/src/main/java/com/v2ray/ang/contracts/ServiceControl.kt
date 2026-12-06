@@ -35,4 +35,10 @@ interface ServiceControl {
      * @return True if the networks were accepted.
      */
     fun setUnderlyingNetworks(networks: Array<Network>?): Boolean = false
+
+    /**
+     * Schedules an asynchronous in-place VPN interface reconfiguration using current policy settings.
+     * Returns true if a running VPN accepted the request.
+     */
+    fun scheduleReconfigureVpn(): Boolean = false
 }
