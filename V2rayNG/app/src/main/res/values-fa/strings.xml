@@ -594,4 +594,14 @@
     <string name="action_more">بیشتر</string>
     <string name="action_clear">پاک کردن</string>
     <string name="connection_connected_tv">متصل است</string>
+    <string name="title_pref_vpn_allow_bypass">اجازه دور زدن VPN به برنامه‌ها</string>
+    <string name="summary_pref_vpn_allow_bypass">VPN را قابل دور زدن علامت‌گذاری می‌کند تا برنامه‌ها و سرویس‌های سیستمی (مانند تماس Wi-Fi / IMS) بتوانند به‌صورت صریح به شبکه دیگری به‌جز tun0 متصل شوند. ترافیک عادی همچنان از قوانین VPN پیروی می‌کند و حالت قفل VPN اندروید اتصال مستقیم را مسدود می‌کند.</string>
+    <string name="switch_show_system_apps">نمایش برنامه‌های سیستمی</string>
+    <string name="menu_item_protect_system_ims">محافظت از برنامه‌های سیستمی و IMS</string>
+    <plurals name="toast_per_app_protect_updated">
+        <item quantity="one">%1$d بسته سیستمی و IMS محافظت شد</item>
+        <item quantity="other">%1$d بسته سیستمی و IMS محافظت شد</item>
+    </plurals>
+    <string name="toast_per_app_protect_already_protected">بسته‌های سیستمی و IMS قبلاً محافظت شده‌اند</string>
+    <string name="toast_per_app_protect_empty_allowlist">در حالت لیست مجاز حداقل یک برنامه کاربری انتخاب کنید</string>
 </resources>

@@ -58,10 +58,18 @@ android {
             dimension = "distribution"
             applicationIdSuffix = ".fdroid"
             buildConfigField("String", "DISTRIBUTION", "\"F-Droid\"")
+            buildConfigField("boolean", "ALLOW_BYPASS_DEFAULT", "false")
         }
         create("playstore") {
             dimension = "distribution"
             buildConfigField("String", "DISTRIBUTION", "\"Play Store\"")
+            buildConfigField("boolean", "ALLOW_BYPASS_DEFAULT", "false")
+        }
+        create("bypass") {
+            dimension = "distribution"
+            applicationIdSuffix = ".bypass"
+            buildConfigField("String", "DISTRIBUTION", "\"Bypass Fork\"")
+            buildConfigField("boolean", "ALLOW_BYPASS_DEFAULT", "true")
         }
     }
 
@@ -86,6 +94,7 @@ android {
     applicationVariants.all {
         val variant = this
         val isFdroid = variant.productFlavors.any { it.name == "fdroid" }
+        val isBypass = variant.productFlavors.any { it.name == "bypass" }
         if (isFdroid) {
             val versionCodes =
                 mapOf(
@@ -116,7 +125,8 @@ android {
                     else
                         "universal"
 
-                    output.outputFileName = "v2rayNG_${variant.versionName}_${abi}.apk"
+                    val suffix = if (isBypass) "-bypass" else ""
+                    output.outputFileName = "v2rayNG_${variant.versionName}${suffix}_${abi}.apk"
                     if (versionCodes.containsKey(abi)) {
                         output.versionCodeOverride =
                             (1000000 * versionCodes[abi]!!).plus(variant.versionCode)

@@ -592,4 +592,13 @@
     <string name="action_more">更多</string>
     <string name="action_clear">清除</string>
     <string name="connection_connected_tv">已连接</string>
+    <string name="title_pref_vpn_allow_bypass">允许应用绕过 VPN</string>
+    <string name="summary_pref_vpn_allow_bypass">将 VPN 标记为可绕过，允许应用及系统服务（如 Wi-Fi 通话 / 备用通话）显式绑定其他网络而非 tun0。未绑定的普通应用流量仍按 VPN 规则路由；开启 Android 锁定 VPN 会阻止直连。</string>
+    <string name="switch_show_system_apps">显示系统应用</string>
+    <string name="menu_item_protect_system_ims">保护系统与 IMS 应用</string>
+    <plurals name="toast_per_app_protect_updated">
+        <item quantity="other">已保护 %1$d 个系统与 IMS 软件包</item>
+    </plurals>
+    <string name="toast_per_app_protect_already_protected">系统与 IMS 软件包已受保护</string>
+    <string name="toast_per_app_protect_empty_allowlist">白名单模式下请至少保留一个用户应用</string>
 </resources>

@@ -596,4 +596,14 @@
     <string name="action_more">Daha çox</string>
     <string name="action_clear">Təmizlə</string>
     <string name="connection_connected_tv">Qoşuldu</string>
+    <string name="title_pref_vpn_allow_bypass">Tətbiqlərə VPN-i keçməyə icazə ver</string>
+    <string name="summary_pref_vpn_allow_bypass">Tətbiqlərin və sistem xidmətlərinin (məsələn, Wi-Fi Zəng / IMS) tun0 əvəzinə başqa şəbəkəni açıq seçə bilməsi üçün VPN-i keçilə bilən kimi işarələyir. Adi trafik VPN qaydalarına əməl edir; Android kilidli VPN birbaşa bağlantıları bloklayır.</string>
+    <string name="switch_show_system_apps">Sistem tətbiqlərini göstər</string>
+    <string name="menu_item_protect_system_ims">Sistem &amp; IMS tətbiqlərini qoru</string>
+    <plurals name="toast_per_app_protect_updated">
+        <item quantity="one">%1$d sistem &amp; IMS paketi qorundu</item>
+        <item quantity="other">%1$d sistem &amp; IMS paketi qorundu</item>
+    </plurals>
+    <string name="toast_per_app_protect_already_protected">Sistem &amp; IMS paketləri artıq qorunur</string>
+    <string name="toast_per_app_protect_empty_allowlist">İcazə siyahısı rejimində əvvəlcə ən azı bir istifadəçi tətbiqi seçin</string>
 </resources>

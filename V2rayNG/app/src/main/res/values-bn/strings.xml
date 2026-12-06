@@ -594,4 +594,14 @@
     <string name="action_more">আরও</string>
     <string name="action_clear">সাফ করুন</string>
     <string name="connection_connected_tv">সংযুক্ত</string>
+    <string name="title_pref_vpn_allow_bypass">অ্যাপগুলোকে VPN বাইপাস করার অনুমতি দিন</string>
+    <string name="summary_pref_vpn_allow_bypass">অ্যাপ ও সিস্টেম পরিষেবাগুলো (যেমন Wi-Fi কলিং / IMS) যাতে tun0-এর বদলে অন্য নেটওয়ার্ক স্পষ্টভাবে নির্বাচন করতে পারে সেজন্য VPN-কে বাইপাসযোগ্য হিসেবে চিহ্নিত করুন। সাধারণ ট্র্যাফিক VPN নিয়ম মেনে চলে; Android লকডাউন VPN সরাসরি সংযোগ ব্লক করে।</string>
+    <string name="switch_show_system_apps">সিস্টেম অ্যাপ দেখান</string>
+    <string name="menu_item_protect_system_ims">সিস্টেম &amp; IMS অ্যাপ সুরক্ষিত করুন</string>
+    <plurals name="toast_per_app_protect_updated">
+        <item quantity="one">%1$dটি সিস্টেম &amp; IMS প্যাকেজ সুরক্ষিত হয়েছে</item>
+        <item quantity="other">%1$dটি সিস্টেম &amp; IMS প্যাকেজ সুরক্ষিত হয়েছে</item>
+    </plurals>
+    <string name="toast_per_app_protect_already_protected">সিস্টেম &amp; IMS প্যাকেজ ইতিমধ্যেই সুরক্ষিত</string>
+    <string name="toast_per_app_protect_empty_allowlist">অ্যালাউলিস্ট মোডে প্রথমে অন্তত একটি ব্যবহারকারীর অ্যাপ নির্বাচন করুন</string>
 </resources>

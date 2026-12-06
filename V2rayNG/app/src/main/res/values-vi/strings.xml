@@ -592,4 +592,13 @@
     <string name="action_more">Thêm</string>
     <string name="action_clear">Xoá</string>
     <string name="connection_connected_tv">Đã kết nối</string>
+    <string name="title_pref_vpn_allow_bypass">Cho phép ứng dụng bỏ qua VPN</string>
+    <string name="summary_pref_vpn_allow_bypass">Đánh dấu VPN có thể bỏ qua để ứng dụng và dịch vụ hệ thống (như Gọi Wi-Fi / Backup Calling) có thể chủ động chọn mạng khác thay vì tun0. Lưu lượng thông thường vẫn theo quy tắc VPN; chế độ khóa VPN của Android sẽ chặn kết nối trực tiếp.</string>
+    <string name="switch_show_system_apps">Hiện ứng dụng hệ thống</string>
+    <string name="menu_item_protect_system_ims">Bảo vệ ứng dụng hệ thống &amp; IMS</string>
+    <plurals name="toast_per_app_protect_updated">
+        <item quantity="other">Đã bảo vệ %1$d gói hệ thống &amp; IMS</item>
+    </plurals>
+    <string name="toast_per_app_protect_already_protected">Các gói hệ thống &amp; IMS đã được bảo vệ</string>
+    <string name="toast_per_app_protect_empty_allowlist">Chọn ít nhất một ứng dụng người dùng trước ở chế độ danh sách cho phép</string>
 </resources>

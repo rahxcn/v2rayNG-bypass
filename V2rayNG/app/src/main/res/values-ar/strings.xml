@@ -602,4 +602,18 @@
     <string name="action_more">المزيد</string>
     <string name="action_clear">مسح</string>
     <string name="connection_connected_tv">متصل</string>
+    <string name="title_pref_vpn_allow_bypass">السماح للتطبيقات بتجاوز VPN</string>
+    <string name="summary_pref_vpn_allow_bypass">جعل VPN قابلاً للتجاوز لتمكين التطبيقات وخدمات النظام (مثل مكالمات Wi-Fi وIMS) من الارتباط صراحةً بشبكة أخرى بدلاً من tun0. تظل حركة التطبيقات العادية خاضعة لقواعد VPN، بينما يحظر قفل VPN في Android الاتصالات المباشرة.</string>
+    <string name="switch_show_system_apps">إظهار تطبيقات النظام</string>
+    <string name="menu_item_protect_system_ims">حماية تطبيقات النظام وIMS</string>
+    <plurals name="toast_per_app_protect_updated">
+        <item quantity="zero">تمت حماية %1$d من حزم النظام وIMS</item>
+        <item quantity="one">تمت حماية حزمة واحدة (%1$d) من النظام وIMS</item>
+        <item quantity="two">تمت حماية حزمتين (%1$d) من النظام وIMS</item>
+        <item quantity="few">تمت حماية %1$d حزم من النظام وIMS</item>
+        <item quantity="many">تمت حماية %1$d حزمة من النظام وIMS</item>
+        <item quantity="other">تمت حماية %1$d من حزم النظام وIMS</item>
+    </plurals>
+    <string name="toast_per_app_protect_already_protected">حزم النظام وIMS محمية بالفعل</string>
+    <string name="toast_per_app_protect_empty_allowlist">اختر تطبيق مستخدم واحدًا على الأقل أولاً في وضع القائمة البيضاء</string>
 </resources>

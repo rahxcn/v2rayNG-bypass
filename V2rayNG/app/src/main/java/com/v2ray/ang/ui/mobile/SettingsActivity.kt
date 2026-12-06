@@ -99,6 +99,7 @@ fun SettingsScreen(
     var appendHttpProxy by rememberMmkvBool(AppConfig.PREF_APPEND_HTTP_PROXY, false)
     var vpnDns by rememberMmkvString(AppConfig.PREF_VPN_DNS, "")
     var vpnBypassLan by rememberMmkvString(AppConfig.PREF_VPN_BYPASS_LAN, AppConfig.DEFAULT_VPN_BYPASS_LAN)
+    var vpnAllowBypass by rememberMmkvBool(AppConfig.PREF_VPN_ALLOW_BYPASS, AppConfig.DEFAULT_VPN_ALLOW_BYPASS)
     var vpnInterfaceAddress by rememberMmkvString(AppConfig.PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX, "0")
     var vpnMtu by rememberMmkvString(AppConfig.PREF_VPN_MTU, "")
 
@@ -339,6 +340,13 @@ fun SettingsScreen(
                     selectedValue = vpnBypassLan,
                     enabled = isVpn,
                     onSelected = { vpnBypassLan = it }
+                )
+                SettingsSwitchItem(
+                    title = stringResource(R.string.title_pref_vpn_allow_bypass),
+                    summary = stringResource(R.string.summary_pref_vpn_allow_bypass),
+                    checked = vpnAllowBypass,
+                    enabled = isVpn && !enableRootMode,
+                    onCheckedChange = { vpnAllowBypass = it }
                 )
                 SettingsListItem(
                     title = stringResource(R.string.title_pref_vpn_interface_address),

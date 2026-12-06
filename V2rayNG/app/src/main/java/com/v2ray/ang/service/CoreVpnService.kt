@@ -244,6 +244,17 @@ class CoreVpnService : VpnService(), ServiceControl {
      * @param builder The VPN Builder to configure
      */
     private fun configurePlatformFeatures(builder: Builder) {
+        // Android API 21+ (within minSdk 24): mark VPN bypassable so explicit-network sockets
+        // (such as Qualcomm C-IWLAN / Cross-SIM IMS on ColorOS 17) resolve above bypassable VPN
+        // policy routing instead of dropping at ~25m/50m. Remove once upstream 2dust/v2rayNG
+        // ships native VpnService.Builder.allowBypass() support and CPH2671 60m C-IWLAN passes.
+        val allowBypass = MmkvManager.decodeSettingsBool(
+            AppConfig.PREF_VPN_ALLOW_BYPASS,
+            AppConfig.DEFAULT_VPN_ALLOW_BYPASS
+        )
+        applyAllowBypass(builder, allowBypass)
+        LogUtil.i(AppConfig.TAG, "StartCore-VPN: allowBypass=$allowBypass")
+
         // Android Q (API 29) and above: Configure metering and HTTP proxy
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
@@ -368,5 +379,13 @@ class CoreVpnService : VpnService(), ServiceControl {
     fun unlockStart() {
         isStartingLock.set(false)
         LogUtil.w(AppConfig.TAG, "StartCore-VPN: unlockStart")
+    }
+
+    companion object {
+        internal fun applyAllowBypass(builder: Builder, allowBypass: Boolean): Boolean {
+            if (!allowBypass) return false
+            builder.allowBypass()
+            return true
+        }
     }
 }

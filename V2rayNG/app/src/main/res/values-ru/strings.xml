@@ -598,4 +598,16 @@
     <string name="action_more">Ещё</string>
     <string name="action_clear">Очистить</string>
     <string name="connection_connected_tv">Соединено</string>
+    <string name="title_pref_vpn_allow_bypass">Разрешить обход VPN</string>
+    <string name="summary_pref_vpn_allow_bypass">Пометить VPN как обходимый, чтобы приложения и системные службы (например, Wi-Fi Calling / IMS) могли явно выбирать другую сеть вместо tun0. Обычный трафик по-прежнему идет по правилам VPN; блокировка подключений без VPN (Lockdown) блокирует прямой трафик.</string>
+    <string name="switch_show_system_apps">Показывать системные приложения</string>
+    <string name="menu_item_protect_system_ims">Защитить системные и IMS-приложения</string>
+    <plurals name="toast_per_app_protect_updated">
+        <item quantity="one">Защищён %1$d системный или IMS-пакет</item>
+        <item quantity="few">Защищено %1$d системных и IMS-пакета</item>
+        <item quantity="many">Защищено %1$d системных и IMS-пакетов</item>
+        <item quantity="other">Защищено %1$d системных и IMS-пакетов</item>
+    </plurals>
+    <string name="toast_per_app_protect_already_protected">Системные и IMS-пакеты уже защищены</string>
+    <string name="toast_per_app_protect_empty_allowlist">В режиме белого списка выберите хотя бы одно пользовательское приложение</string>
 </resources>

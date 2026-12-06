@@ -595,4 +595,14 @@
     <string name="action_more">More</string>
     <string name="action_clear">Clear</string>
     <string name="connection_connected_tv">Connected</string>
+    <string name="title_pref_vpn_allow_bypass">Allow apps to bypass VPN</string>
+    <string name="summary_pref_vpn_allow_bypass">Mark the VPN bypassable so apps and system services (such as Wi-Fi Calling / Backup Calling) can explicitly bind another network instead of tun0. Unbound app traffic still follows VPN rules; Android Lockdown VPN blocks direct connections.</string>
+    <string name="switch_show_system_apps">Show system apps</string>
+    <string name="menu_item_protect_system_ims">Protect system &amp; IMS apps</string>
+    <plurals name="toast_per_app_protect_updated">
+        <item quantity="one">Protected %1$d system &amp; IMS package</item>
+        <item quantity="other">Protected %1$d system &amp; IMS packages</item>
+    </plurals>
+    <string name="toast_per_app_protect_already_protected">System &amp; IMS packages are already protected</string>
+    <string name="toast_per_app_protect_empty_allowlist">Select at least one user app first in allowlist mode</string>
 </resources>

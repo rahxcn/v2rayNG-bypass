@@ -2,6 +2,7 @@ package com.v2ray.ang.vm
 
 import android.app.Application
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.dto.AppInfo
 import com.v2ray.ang.dto.UrlContentRequest
@@ -48,6 +49,9 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
     )
     val bypassApps: StateFlow<Boolean> = _bypassApps.asStateFlow()
 
+    private val _showSystemApps = MutableStateFlow(!BuildConfig.ALLOW_BYPASS_DEFAULT)
+    val showSystemApps: StateFlow<Boolean> = _showSystemApps.asStateFlow()
+
     // Cached full list for filtering
     private var appsAll: List<AppInfo>? = null
     private var currentQuery = ""
@@ -61,19 +65,25 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
         } else {
             currentSelection + packageName
         }
-        replaceBlacklist(newSelection)
-        SettingsChangeManager.makeRestartService()
+        if (replaceBlacklist(newSelection)) {
+            SettingsChangeManager.makeRestartService()
+        }
     }
 
     private fun loadBlacklist(): Set<String> {
         return MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)?.toSet() ?: emptySet()
     }
 
-    private fun replaceBlacklist(newBlacklist: Set<String>) {
-        if (newBlacklist == _blacklist.value) return
+    private fun replaceBlacklist(newBlacklist: Set<String>): Boolean {
+        if (newBlacklist == _blacklist.value) return true
 
+        val saved = MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, newBlacklist.toMutableSet())
+        if (!saved) {
+            LogUtil.e(AppConfig.TAG, "PerAppProxyViewModel: Failed to persist per-app proxy set (size=${newBlacklist.size})")
+            return false
+        }
         _blacklist.value = newBlacklist
-        MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, newBlacklist.toMutableSet())
+        return true
     }
 
     // Per‑app proxy switch
@@ -88,6 +98,14 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
         if (_bypassApps.value != enabled) {
             _bypassApps.value = enabled
             MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, enabled)
+            SettingsChangeManager.makeRestartService()
+        }
+    }
+
+    fun setShowSystemApps(show: Boolean) {
+        if (_showSystemApps.value != show) {
+            _showSystemApps.value = show
+            _displayedApps.value = applyFilter(currentQuery)
         }
     }
 
@@ -122,12 +140,7 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
 
     private fun applyFilter(query: String): List<AppInfo> {
         val apps = appsAll ?: return emptyList()
-        if (query.isEmpty()) return apps
-
-        return apps.filter {
-            it.appName.contains(query, ignoreCase = true) ||
-                    it.packageName.contains(query, ignoreCase = true)
-        }
+        return AppSelection.filterApps(apps, query, _showSystemApps.value)
     }
 
     private fun sortApps(apps: List<AppInfo>): List<AppInfo> {
@@ -149,6 +162,7 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
     // Bulk actions
     fun selectAll() {
         val displayedApps = _displayedApps.value
+        if (displayedApps.isEmpty()) return
         val currentSelection = _blacklist.value
         val allSelected = displayedApps.all { it.packageName in currentSelection }
         val newSelection = currentSelection.toMutableSet().apply {
@@ -156,14 +170,80 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
                 if (allSelected) remove(app.packageName) else add(app.packageName)
             }
         }
-        replaceBlacklist(newSelection)
-        enablePerAppProxyAndRestart()
+        if (replaceBlacklist(newSelection)) {
+            enablePerAppProxyAndRestart()
+        }
     }
 
     fun invertSelection() {
         val packageNames = _displayedApps.value.map { it.packageName }
-        replaceBlacklist(AppSelection.invert(_blacklist.value, packageNames))
-        enablePerAppProxyAndRestart()
+        if (packageNames.isEmpty()) return
+        if (replaceBlacklist(AppSelection.invert(_blacklist.value, packageNames))) {
+            enablePerAppProxyAndRestart()
+        }
+    }
+
+    fun protectSystemAndIms() {
+        launchLoading {
+            try {
+                val inputSelection = _blacklist.value
+                val inputBypassApps = _bypassApps.value
+
+                val installedApps = withContext(Dispatchers.IO) {
+                    val list = AppManagerUtil.loadNetworkAppList(app)
+                    sortApps(list)
+                }
+                appsAll = installedApps
+                _displayedApps.value = applyFilter(currentQuery)
+
+                val result = withContext(Dispatchers.Default) {
+                    AppSelection.applySystemAndImsProtection(
+                        currentSelection = inputSelection,
+                        installedApps = installedApps,
+                        selfPackageName = BuildConfig.APPLICATION_ID,
+                        bypassApps = inputBypassApps
+                    )
+                }
+
+                // Abort commit if routing mode or selection changed while loading/calculating.
+                if (_blacklist.value != inputSelection || _bypassApps.value != inputBypassApps) {
+                    LogUtil.w(AppConfig.TAG, "PerAppProxyViewModel: Skipping stale protection result after concurrent edit")
+                    return@launchLoading
+                }
+
+                when (result.outcome) {
+                    AppSelection.ProtectionOutcome.BLOCKED_EMPTY_ALLOWLIST -> {
+                        toastError(R.string.toast_per_app_protect_empty_allowlist)
+                    }
+                    AppSelection.ProtectionOutcome.UNCHANGED -> {
+                        toast(R.string.toast_per_app_protect_already_protected)
+                    }
+                    AppSelection.ProtectionOutcome.UPDATED -> {
+                        if (!replaceBlacklist(result.selection)) {
+                            toastError(R.string.toast_failure)
+                            return@launchLoading
+                        }
+                        if (_perAppProxyEnabled.value) {
+                            SettingsChangeManager.makeRestartService()
+                        }
+                        toastSuccess(
+                            localizedContext.resources.getQuantityString(
+                                R.plurals.toast_per_app_protect_updated,
+                                result.affectedCount,
+                                result.affectedCount
+                            )
+                        )
+                        appsAll = withContext(Dispatchers.Default) { sortApps(installedApps) }
+                        _displayedApps.value = applyFilter(currentQuery)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "PerAppProxyViewModel: Error protecting system & IMS apps", e)
+                toastError(R.string.toast_failure)
+            }
+        }
     }
 
     fun selectProxyAppAuto() {
@@ -250,7 +330,7 @@ class PerAppProxyViewModel(application: Application) : BaseViewModel(application
                     forceGoogleApps = forceGoogleApps
                 )
             }
-            replaceBlacklist(newBlacklist)
+            if (!replaceBlacklist(newBlacklist)) return false
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

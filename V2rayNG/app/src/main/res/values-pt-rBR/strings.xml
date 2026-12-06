@@ -593,4 +593,14 @@
     <string name="action_back">Voltar</string>
     <string name="action_more">Mais</string>
     <string name="action_clear">Limpar</string>
+    <string name="title_pref_vpn_allow_bypass">Permitir que apps ignorem a VPN</string>
+    <string name="summary_pref_vpn_allow_bypass">Marca a VPN como ignorável para que apps e serviços do sistema (como Chamada Wi-Fi / Backup Calling) possam vincular-se explicitamente a outra rede em vez de tun0. O tráfego comum continua seguindo as regras da VPN; o bloqueio de VPN do Android bloqueia conexões diretas.</string>
+    <string name="switch_show_system_apps">Mostrar apps do sistema</string>
+    <string name="menu_item_protect_system_ims">Proteger apps do sistema e IMS</string>
+    <plurals name="toast_per_app_protect_updated">
+        <item quantity="one">%1$d pacote do sistema e IMS protegido</item>
+        <item quantity="other">%1$d pacotes do sistema e IMS protegidos</item>
+    </plurals>
+    <string name="toast_per_app_protect_already_protected">Os pacotes do sistema e IMS já estão protegidos</string>
+    <string name="toast_per_app_protect_empty_allowlist">Selecione pelo menos um app de usuário primeiro no modo lista de permissão</string>
 </resources>

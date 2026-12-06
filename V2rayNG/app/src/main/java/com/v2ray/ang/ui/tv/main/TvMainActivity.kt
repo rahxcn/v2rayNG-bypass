@@ -23,7 +23,7 @@ class TvMainActivity : MainActivity() {
         val scrollSpec = remember(platform) { PixelAlignedBringIntoViewSpec(platform) }
         CompositionLocalProvider(LocalBringIntoViewSpec provides scrollSpec) {
             TvMainScreen(mainViewModel, onAction) { destination ->
-                if (destination == MainDestination.Settings) startActivity(Intent(this, TvSettingsActivity::class.java))
+                if (destination == MainDestination.Settings) settingsActivityLauncher.launch(Intent(this, TvSettingsActivity::class.java))
                 else onNavigate(destination)
             }
         }

@@ -88,16 +88,32 @@ object UpdateCheckerManager {
     }
 
     private fun getDownloadUrl(release: GitHubRelease, abi: String): String {
-        val fDroid = "fdroid"
+        return selectDownloadUrl(release.assets, abi, BuildConfig.APPLICATION_ID)
+    }
 
-        val assetsByAbi = release.assets.filter {
-            (it.name.contains(abi, true))
+    internal fun selectDownloadUrl(
+        assets: List<GitHubRelease.Asset>,
+        abi: String,
+        applicationId: String
+    ): String {
+        val fDroid = "fdroid"
+        val bypass = "bypass"
+        val abiSuffix = "_$abi.apk"
+
+        val assetsByAbi = assets.filter {
+            it.name.endsWith(abiSuffix, ignoreCase = true)
         }
 
-        val asset = if (BuildConfig.APPLICATION_ID.contains(fDroid, ignoreCase = true)) {
-            assetsByAbi.firstOrNull { it.name.contains(fDroid) }
-        } else {
-            assetsByAbi.firstOrNull { !it.name.contains(fDroid) }
+        val asset = when {
+            applicationId.contains(fDroid, ignoreCase = true) ->
+                assetsByAbi.firstOrNull { it.name.contains("-$fDroid", ignoreCase = true) }
+            applicationId.contains(bypass, ignoreCase = true) ->
+                assetsByAbi.firstOrNull { it.name.contains("-$bypass", ignoreCase = true) }
+            else ->
+                assetsByAbi.firstOrNull {
+                    !it.name.contains("-$fDroid", ignoreCase = true) &&
+                        !it.name.contains("-$bypass", ignoreCase = true)
+                }
         }
 
         return asset?.browserDownloadUrl
