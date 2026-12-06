@@ -41,7 +41,7 @@ data class TaskerItem(
     val guid: String,
 )
 
-class TaskerActivity : BaseComponentActivity() {
+open class TaskerActivity : BaseComponentActivity() {
 
     private val viewModel: TaskerViewModel by viewModels()
 
