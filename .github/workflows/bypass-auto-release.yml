@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       target_tag:
-        description: 'Optional upstream 2dust/v2rayNG release tag (empty = latest non-draft numeric release)'
+        description: 'Optional upstream 2dust/v2rayNG release tag (empty = latest stable non-prerelease release)'
         required: false
         type: string
         default: ''
@@ -72,20 +72,15 @@ jobs:
             fi
             gh api "repos/2dust/v2rayNG/releases/tags/${INPUT_TARGET_TAG}" > "${UPSTREAM_FILE}"
           else
-            UPSTREAM_LIST_FILE="${RUNNER_TEMP}/upstream_releases_list.json"
-            gh api "repos/2dust/v2rayNG/releases?per_page=15" > "${UPSTREAM_LIST_FILE}"
-            UPSTREAM_LIST_FILE="${UPSTREAM_LIST_FILE}" UPSTREAM_FILE="${UPSTREAM_FILE}" python3 - <<'PY'
-          import json, os, pathlib, re, sys
-          releases = json.loads(pathlib.Path(os.environ["UPSTREAM_LIST_FILE"]).read_text(encoding="utf-8"))
-          pattern = re.compile(r'^v?[0-9]+(\.[0-9]+)+$')
-          for rel in releases:
-              if rel.get("draft"):
-                  continue
-              tag = rel.get("tag_name", "")
-              if pattern.match(tag):
-                  pathlib.Path(os.environ["UPSTREAM_FILE"]).write_text(json.dumps(rel), encoding="utf-8")
-                  sys.exit(0)
-          raise SystemExit("No non-draft numeric release found in 2dust/v2rayNG")
+            gh api "repos/2dust/v2rayNG/releases/latest" > "${UPSTREAM_FILE}"
+            UPSTREAM_FILE="${UPSTREAM_FILE}" python3 - <<'PY'
+          import json, os, pathlib, re
+          rel = json.loads(pathlib.Path(os.environ["UPSTREAM_FILE"]).read_text(encoding="utf-8"))
+          tag = rel.get("tag_name", "")
+          if rel.get("draft") or rel.get("prerelease"):
+              raise SystemExit(f"Unexpected draft/prerelease returned by /releases/latest: {tag}")
+          if not re.fullmatch(r'v?[0-9]+(\.[0-9]+)+', tag):
+              raise SystemExit(f"Latest stable release tag is not numeric: {tag}")
           PY
           fi
 
