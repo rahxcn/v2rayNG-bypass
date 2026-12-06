@@ -2,7 +2,7 @@ name: Bypass Auto Release
 
 on:
   schedule:
-    # Daily check at 02:17 UTC (runs from repo default branch: feat/bypass-fork)
+    # Daily check at 02:17 UTC (runs from default branch feat/bypass-fork)
     - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
