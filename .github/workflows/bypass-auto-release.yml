@@ -273,8 +273,8 @@ jobs:
               gh issue list -R "${GITHUB_REPOSITORY}" --state open --limit 50 --json number,title > "${ISSUES_FILE}"
               EXISTING_NUM="$(ISSUE_TITLE="${ISSUE_TITLE}" ISSUES_FILE="${ISSUES_FILE}" python3 -c 'import json,os,pathlib; t=os.environ["ISSUE_TITLE"]; xs=json.loads(pathlib.Path(os.environ["ISSUES_FILE"]).read_text()); print(next((str(x["number"]) for x in xs if x["title"]==t), ""))')"
 
-              if [[ -z "${EXISTING_NUM}" ]]; then
-                cat > "${RUNNER_TEMP}/conflict_issue.md" <<EOF
+              RECOVERY_BRANCH="recover-${TARGET_TAG}-${BASE_FORK_SHA:0:12}"
+              cat > "${RUNNER_TEMP}/conflict_issue.md" <<EOF
           Automated rebase of \`feat/bypass-fork\` onto upstream \`2dust/v2rayNG\` tag \`${TARGET_TAG}\` hit merge conflicts.
 
           ### Conflicting files
@@ -282,20 +282,46 @@ jobs:
           ${CONFLICTS:-<unable to list conflicting files>}
           \`\`\`
 
-          ### Local recovery commands
+          ### Local recovery steps
+          1. Fetch and start the rebase on an isolated recovery branch from the reviewed fork tip:
           \`\`\`bash
-          git fetch --no-tags upstream "+refs/tags/${TARGET_TAG}:refs/upstream-tags/${TARGET_TAG}"
-          git checkout feat/bypass-fork
+          git fetch origin feat/bypass-fork && \\
+          git fetch --no-tags upstream "+refs/tags/${TARGET_TAG}:refs/upstream-tags/${TARGET_TAG}" && \\
+          git checkout -b "${RECOVERY_BRANCH}" "${BASE_FORK_SHA}" && \\
           git rebase "refs/upstream-tags/${TARGET_TAG}"
-          # Resolve conflicts, run Gradle tests, then:
-          git push --force-with-lease origin feat/bypass-fork
           \`\`\`
+          2. Resolve each conflict, stage the resolved paths with \`git add -- ...\`, and finish the rebase with \`git rebase --continue\`.
+          3. Sync post-rebase submodules and stage native libraries (set \`NDK_HOME\` to the NDK version from \`.github/workflows/build.yml\`):
+          \`\`\`bash
+          git submodule sync --recursive && \\
+          git submodule update --init --recursive && \\
+          bash compile-hevtun.sh && \\
+          mkdir -p V2rayNG/app/libs && \\
+          cp -r libs/* V2rayNG/app/libs/ && \\
+          git -C AndroidLibXrayLite fetch --tags --force origin && \\
+          XRAY_TAG="\$(git -C AndroidLibXrayLite describe --tags --exact-match HEAD)" && \\
+          gh release download "\${XRAY_TAG}" -R 2dust/AndroidLibXrayLite -p 'libv2ray.aar' -D V2rayNG/app/libs --clobber
+          \`\`\`
+          4. Verify multi-flavor unit tests, lint, and the bypass release build:
+          \`\`\`bash
+          (cd V2rayNG && ./gradlew :app:testBypassDebugUnitTest :app:testPlaystoreDebugUnitTest :app:testFdroidDebugUnitTest :app:lintBypassDebug :app:assembleBypassRelease -PABI_FILTERS=arm64-v8a)
+          \`\`\`
+          5. Push only after the rebase and Gradle checks succeed:
+          \`\`\`bash
+          test "\$(git symbolic-ref -q HEAD)" = "refs/heads/${RECOVERY_BRANCH}" && \\
+          git merge-base --is-ancestor "refs/upstream-tags/${TARGET_TAG}" HEAD && \\
+          git push --force-with-lease="refs/heads/feat/bypass-fork:${BASE_FORK_SHA}" origin "HEAD:refs/heads/feat/bypass-fork"
+          \`\`\`
+
+          After pushing, trigger a fresh **Bypass Auto Release** \`workflow_dispatch\` run with \`target_tag=${TARGET_TAG}\` (do not click **Re-run jobs**) so CI builds and publishes \`${TARGET_TAG}\` from the updated branch tip.
 
           Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           EOF
+              if [[ -z "${EXISTING_NUM}" ]]; then
                 gh issue create -R "${GITHUB_REPOSITORY}" --title "${ISSUE_TITLE}" --body-file "${RUNNER_TEMP}/conflict_issue.md"
               else
-                echo "Open conflict issue #${EXISTING_NUM} already exists; skipping duplicate creation."
+                echo "Refreshing open conflict issue #${EXISTING_NUM} with updated base SHA and conflict details."
+                gh issue edit "${EXISTING_NUM}" -R "${GITHUB_REPOSITORY}" --body-file "${RUNNER_TEMP}/conflict_issue.md"
               fi
               exit 1
             fi
@@ -464,6 +490,7 @@ jobs:
             :app:testBypassDebugUnitTest \
             :app:testPlaystoreDebugUnitTest \
             :app:testFdroidDebugUnitTest \
+            :app:lintBypassDebug \
             :app:assemblePlaystoreDebug \
             :app:assembleFdroidDebug \
             :app:assembleBypassRelease -PABI_FILTERS=arm64-v8a
@@ -500,6 +527,88 @@ jobs:
           "${AAPT2}" dump badging "${APK_PATH}" > "${BADGING_FILE}"
           grep -Fq "package: name='com.v2ray.ang.bypass'" "${BADGING_FILE}"
           grep -Fq "versionName='${TARGET_VERSION}'" "${BADGING_FILE}"
+
+          MANIFEST_FILE="${RUNNER_TEMP}/apk_manifest.txt"
+          "${AAPT2}" dump xmltree --file AndroidManifest.xml "${APK_PATH}" > "${MANIFEST_FILE}"
+          MANIFEST_FILE="${MANIFEST_FILE}" python3 - <<'PY'
+          import os, pathlib, re
+
+          lines = pathlib.Path(os.environ["MANIFEST_FILE"]).read_text(encoding="utf-8").splitlines()
+
+          # Build a lightweight stack of XML elements from aapt2 dump xmltree indentation.
+          stack = []  # list of (indent, tag, attrs_dict, actions_set)
+          elements = []
+
+          for raw in lines:
+              indent = len(raw) - len(raw.lstrip(" "))
+              stripped = raw.strip()
+              if stripped.startswith("E: "):
+                  tag = stripped.split()[1]
+                  while stack and stack[-1][0] >= indent:
+                      stack.pop()
+                  node = (indent, tag, {}, set())
+                  stack.append(node)
+                  elements.append(node)
+              elif stripped.startswith("A: ") and stack:
+                  # Parse android:<attr>(...)=<value>
+                  m_raw = re.search(r':([A-Za-z0-9_]+)\([^)]*\)=.*?\(Raw:\s*"([^"]*)"\)', stripped)
+                  m_val = re.search(r':([A-Za-z0-9_]+)\([^)]*\)=(?:\([^)]*\))?([^\s(]+)', stripped)
+                  if m_raw:
+                      attr, val = m_raw.group(1), m_raw.group(2)
+                  elif m_val:
+                      attr, val = m_val.group(1), m_val.group(2).strip('"')
+                  else:
+                      continue
+                  stack[-1][2][attr] = val
+                  # Bubble <action android:name="..."/> up to enclosing <activity>/<receiver>.
+                  if stack[-1][1] == "action" and attr == "name":
+                      for anc in reversed(stack[:-1]):
+                          if anc[1] in ("activity", "activity-alias", "receiver"):
+                              anc[3].add(val)
+                              break
+
+          def is_true(val):
+              return val in ("true", "0xffffffff", "-1")
+
+          def is_enabled(attrs):
+              val = attrs.get("enabled")
+              return val is None or is_true(val)
+
+          edit_nodes = [
+              attrs
+              for _, tag, attrs, actions in elements
+              if tag in ("activity", "activity-alias")
+              and "com.twofortyfouram.locale.intent.action.EDIT_SETTING" in actions
+          ]
+          fire_nodes = [
+              attrs
+              for _, tag, attrs, actions in elements
+              if tag == "receiver"
+              and "com.twofortyfouram.locale.intent.action.FIRE_SETTING" in actions
+          ]
+          query_perms = [
+              attrs
+              for _, tag, attrs, _ in elements
+              if tag in ("uses-permission", "uses-permission-sdk-23")
+              and attrs.get("name") == "android.permission.QUERY_ALL_PACKAGES"
+          ]
+
+          edit_handlers = [attrs.get("name", "") for attrs in edit_nodes]
+          fire_handlers = [attrs.get("name", "") for attrs in fire_nodes]
+
+          if edit_handlers != ["com.v2ray.ang.bypass.BypassTaskerActivity"]:
+              raise SystemExit(f"Unexpected EDIT_SETTING activity handlers: {edit_handlers}")
+          if not is_true(edit_nodes[0].get("exported")) or not is_enabled(edit_nodes[0]):
+              raise SystemExit(f"BypassTaskerActivity is not exported/enabled: {edit_nodes[0]}")
+          if fire_handlers != ["com.v2ray.ang.bypass.BypassTaskerReceiver"]:
+              raise SystemExit(f"Unexpected FIRE_SETTING receiver handlers: {fire_handlers}")
+          if not is_true(fire_nodes[0].get("exported")) or not is_enabled(fire_nodes[0]):
+              raise SystemExit(f"BypassTaskerReceiver is not exported/enabled: {fire_nodes[0]}")
+          if not any("maxSdkVersion" not in p for p in query_perms):
+              raise SystemExit(f"Missing uncapped QUERY_ALL_PACKAGES permission: {query_perms}")
+
+          print(f"Verified manifest: EDIT_SETTING={edit_handlers}, FIRE_SETTING={fire_handlers}, QUERY_ALL_PACKAGES uncapped")
+          PY
 
           ENTRIES_FILE="${RUNNER_TEMP}/apk_entries.txt"
           unzip -l "${APK_PATH}" > "${ENTRIES_FILE}"
@@ -570,6 +679,7 @@ jobs:
           REBASED: ${{ needs.build-unsigned.outputs.rebased }}
           WORKFLOWS_CHANGED: ${{ needs.build-unsigned.outputs.workflows_changed }}
           TARGET_TAG: ${{ needs.resolve-target.outputs.target_tag }}
+          BASE_FORK_SHA: ${{ needs.resolve-target.outputs.base_fork_sha }}
           CMDLINE_TOOLS_VERSION: ${{ needs.build-unsigned.outputs.cmdline_tools_version }}
           BUILD_TOOLS_VERSION: ${{ needs.build-unsigned.outputs.build_tools_version }}
         run: |
@@ -584,24 +694,35 @@ jobs:
             ISSUES_FILE="${RUNNER_TEMP}/open_issues.json"
             gh issue list -R "${GITHUB_REPOSITORY}" --state open --limit 50 --json number,title > "${ISSUES_FILE}"
             EXISTING_NUM="$(ISSUE_TITLE="${ISSUE_TITLE}" ISSUES_FILE="${ISSUES_FILE}" python3 -c 'import json,os,pathlib; t=os.environ["ISSUE_TITLE"]; xs=json.loads(pathlib.Path(os.environ["ISSUES_FILE"]).read_text()); print(next((str(x["number"]) for x in xs if x["title"]==t), ""))')"
-            if [[ -z "${EXISTING_NUM}" ]]; then
-              cat > "${RUNNER_TEMP}/workflow_sync_issue.md" <<EOF
+            RECOVERY_BRANCH="recover-${TARGET_TAG}-${BASE_FORK_SHA:0:12}"
+            cat > "${RUNNER_TEMP}/workflow_sync_issue.md" <<EOF
           Upstream \`2dust/v2rayNG\` tag \`${TARGET_TAG}\` rebased cleanly and passed all unit tests and APK checks, but modified files under \`.github/workflows/\`.
           For security (and because built-in \`GITHUB_TOKEN\` does not push workflow-file changes), workflow updates require a quick local review & sync before release publication:
 
+          1. Fetch, rebase on an isolated recovery branch from the reviewed fork tip, and review workflow changes:
           \`\`\`bash
-          git fetch --no-tags upstream "+refs/tags/${TARGET_TAG}:refs/upstream-tags/${TARGET_TAG}"
-          git checkout feat/bypass-fork
-          git rebase "refs/upstream-tags/${TARGET_TAG}"
-          git diff origin/feat/bypass-fork..HEAD -- .github/workflows/
-          git push --force-with-lease origin feat/bypass-fork
+          git fetch origin feat/bypass-fork && \\
+          git fetch --no-tags upstream "+refs/tags/${TARGET_TAG}:refs/upstream-tags/${TARGET_TAG}" && \\
+          git checkout -b "${RECOVERY_BRANCH}" "${BASE_FORK_SHA}" && \\
+          git rebase "refs/upstream-tags/${TARGET_TAG}" && \\
+          git diff "${BASE_FORK_SHA}..HEAD" -- .github/workflows/
+          \`\`\`
+          2. Push only after reviewing the workflow diff:
+          \`\`\`bash
+          test "\$(git symbolic-ref -q HEAD)" = "refs/heads/${RECOVERY_BRANCH}" && \\
+          git merge-base --is-ancestor "refs/upstream-tags/${TARGET_TAG}" HEAD && \\
+          git push --force-with-lease="refs/heads/feat/bypass-fork:${BASE_FORK_SHA}" origin "HEAD:refs/heads/feat/bypass-fork"
           \`\`\`
 
-          Once pushed, re-run \`Bypass Auto Release\` (or wait for the next daily run) to sign and publish \`${TARGET_TAG}\`.
+          After pushing, trigger a fresh **Bypass Auto Release** \`workflow_dispatch\` run with \`target_tag=${TARGET_TAG}\` (do not click **Re-run jobs**) so CI builds and publishes \`${TARGET_TAG}\` from the updated branch tip.
 
           Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           EOF
+            if [[ -z "${EXISTING_NUM}" ]]; then
               gh issue create -R "${GITHUB_REPOSITORY}" --title "${ISSUE_TITLE}" --body-file "${RUNNER_TEMP}/workflow_sync_issue.md"
+            else
+              echo "Refreshing open workflow-sync issue #${EXISTING_NUM} with updated base SHA."
+              gh issue edit "${EXISTING_NUM}" -R "${GITHUB_REPOSITORY}" --body-file "${RUNNER_TEMP}/workflow_sync_issue.md"
             fi
             echo "::error::Stopping before signing/publication: upstream ${TARGET_TAG} modified .github/workflows/ and requires manual sync."
             exit 1
@@ -714,7 +835,7 @@ jobs:
           {
             echo "## v2rayNG (Bypass) ${TARGET_TAG}"
             echo ""
-            echo "- **Package ID:** \`com.v2ray.ang.bypass\` (side-by-side install; \`allowBypass()\` enabled by default)"
+            echo "- **Package ID:** \`com.v2ray.ang.bypass\` (side-by-side install; \`allowBypass()\` and native system/IMS UID exclusion enabled by default; isolated Tasker plugin)"
             echo "- **ABI:** \`arm64-v8a\` only (\`versionCode=${VERSION_CODE}\`)"
             echo "- **Source commit:** \`${CANDIDATE_SHA}\`"
             echo "- **Upstream release:** [${TARGET_TAG}](${UPSTREAM_URL}) (prerelease: \`${TARGET_IS_PRERELEASE}\`)"
