@@ -15,11 +15,7 @@ import kotlinx.coroutines.withContext
 
 object UpdateCheckerManager {
     suspend fun checkForUpdate(includePreRelease: Boolean = false): CheckUpdateResult = withContext(Dispatchers.IO) {
-        val url = if (includePreRelease) {
-            AppConfig.APP_API_URL
-        } else {
-            AppConfig.APP_API_URL.concatUrl("latest")
-        }
+        val url = resolveUpdateApiUrl(includePreRelease)
 
         val proxyUsername = SettingsManager.getSocksUsername()
         val proxyPassword = SettingsManager.getSocksPassword()
@@ -91,6 +87,17 @@ object UpdateCheckerManager {
         return selectDownloadUrl(release.assets, abi, BuildConfig.APPLICATION_ID)
     }
 
+    internal fun resolveUpdateApiUrl(
+        includePreRelease: Boolean,
+        baseApiUrl: String = BuildConfig.UPDATE_API_URL
+    ): String {
+        return if (includePreRelease) {
+            baseApiUrl
+        } else {
+            baseApiUrl.concatUrl("latest")
+        }
+    }
+
     internal fun selectDownloadUrl(
         assets: List<GitHubRelease.Asset>,
         abi: String,
@@ -116,7 +123,11 @@ object UpdateCheckerManager {
                 }
         }
 
-        return asset?.browserDownloadUrl
+        val downloadUrl = asset?.browserDownloadUrl
             ?: throw IllegalStateException("No compatible APK found")
+        if (!downloadUrl.startsWith("https://", ignoreCase = true)) {
+            throw IllegalStateException("Insecure download URL")
+        }
+        return downloadUrl
     }
 }

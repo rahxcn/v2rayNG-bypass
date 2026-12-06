@@ -1,0 +1,947 @@
+name: Bypass Auto Release
+
+on:
+  schedule:
+    # Daily check at 02:17 UTC (runs from repo default branch: feat/bypass-fork)
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      target_tag:
+        description: 'Optional upstream 2dust/v2rayNG release tag (empty = latest non-draft numeric release)'
+        required: false
+        type: string
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: bypass-auto-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-target:
+    name: Resolve Upstream Release Target
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/feat/bypass-fork'
+    permissions:
+      contents: read
+    outputs:
+      should_build: ${{ steps.resolve.outputs.should_build }}
+      promote_only: ${{ steps.resolve.outputs.promote_only }}
+      existing_release_id: ${{ steps.resolve.outputs.existing_release_id }}
+      target_tag: ${{ steps.resolve.outputs.target_tag }}
+      target_version: ${{ steps.resolve.outputs.target_version }}
+      target_is_prerelease: ${{ steps.resolve.outputs.target_is_prerelease }}
+      upstream_url: ${{ steps.resolve.outputs.upstream_url }}
+      base_fork_sha: ${{ steps.resolve.outputs.base_fork_sha }}
+
+    steps:
+      - name: Shallow checkout default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+
+      - name: Check upstream release and published fork release status
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TARGET_TAG: ${{ inputs.target_tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          BASE_FORK_SHA="$(git rev-parse HEAD)"
+          CURRENT_VERSION="$(python3 - <<'PY'
+          import re, pathlib
+          text = pathlib.Path("V2rayNG/app/build.gradle.kts").read_text(encoding="utf-8")
+          m = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', text, re.MULTILINE)
+          if not m:
+              raise SystemExit("Unable to extract versionName from V2rayNG/app/build.gradle.kts")
+          print(m.group(1))
+          PY
+          )"
+          echo "Current fork versionName: ${CURRENT_VERSION} (HEAD=${BASE_FORK_SHA})"
+
+          UPSTREAM_FILE="${RUNNER_TEMP}/upstream_release.json"
+          if [[ -n "${INPUT_TARGET_TAG}" ]]; then
+            if [[ ! "${INPUT_TARGET_TAG}" =~ ^v?[0-9]+(\.[0-9]+)+$ ]]; then
+              echo "::error::Invalid target_tag '${INPUT_TARGET_TAG}'. Must be dotted integers with optional leading v."
+              exit 1
+            fi
+            gh api "repos/2dust/v2rayNG/releases/tags/${INPUT_TARGET_TAG}" > "${UPSTREAM_FILE}"
+          else
+            UPSTREAM_LIST_FILE="${RUNNER_TEMP}/upstream_releases_list.json"
+            gh api "repos/2dust/v2rayNG/releases?per_page=15" > "${UPSTREAM_LIST_FILE}"
+            UPSTREAM_LIST_FILE="${UPSTREAM_LIST_FILE}" UPSTREAM_FILE="${UPSTREAM_FILE}" python3 - <<'PY'
+          import json, os, pathlib, re, sys
+          releases = json.loads(pathlib.Path(os.environ["UPSTREAM_LIST_FILE"]).read_text(encoding="utf-8"))
+          pattern = re.compile(r'^v?[0-9]+(\.[0-9]+)+$')
+          for rel in releases:
+              if rel.get("draft"):
+                  continue
+              tag = rel.get("tag_name", "")
+              if pattern.match(tag):
+                  pathlib.Path(os.environ["UPSTREAM_FILE"]).write_text(json.dumps(rel), encoding="utf-8")
+                  sys.exit(0)
+          raise SystemExit("No non-draft numeric release found in 2dust/v2rayNG")
+          PY
+          fi
+
+          TARGET_TAG="$(jq -r '.tag_name' "${UPSTREAM_FILE}")"
+          UPSTREAM_URL="$(jq -r '.html_url' "${UPSTREAM_FILE}")"
+          TARGET_IS_PRERELEASE="$(jq -r '.prerelease' "${UPSTREAM_FILE}")"
+          TARGET_VERSION="${TARGET_TAG#v}"
+          echo "Resolved upstream target: tag=${TARGET_TAG}, version=${TARGET_VERSION}, prerelease=${TARGET_IS_PRERELEASE}, url=${UPSTREAM_URL}"
+
+          CMP="$(TARGET_VERSION="${TARGET_VERSION}" CURRENT_VERSION="${CURRENT_VERSION}" python3 - <<'PY'
+          import os
+          def parse(v):
+              return [int(x) for x in v.split(".")]
+          a = parse(os.environ["TARGET_VERSION"])
+          b = parse(os.environ["CURRENT_VERSION"])
+          n = max(len(a), len(b))
+          a += [0] * (n - len(a))
+          b += [0] * (n - len(b))
+          print(-1 if a < b else (1 if a > b else 0))
+          PY
+          )"
+
+          if [[ "${CMP}" -lt 0 ]]; then
+            echo "Upstream target ${TARGET_VERSION} is older than fork version ${CURRENT_VERSION}; skipping."
+            {
+              echo "should_build=false"
+              echo "promote_only=false"
+              echo "existing_release_id="
+              echo "target_tag=${TARGET_TAG}"
+              echo "target_version=${TARGET_VERSION}"
+              echo "target_is_prerelease=${TARGET_IS_PRERELEASE}"
+              echo "upstream_url=${UPSTREAM_URL}"
+              echo "base_fork_sha=${BASE_FORK_SHA}"
+            } >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          # Check published release by exact tag (404 = not published or still draft -> proceed to build/resume).
+          # Also detect when upstream promoted an already-published fork prerelease to stable.
+          REL_INFO="$(TARGET_TAG="${TARGET_TAG}" TARGET_VERSION="${TARGET_VERSION}" TARGET_IS_PRERELEASE="${TARGET_IS_PRERELEASE}" python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["TARGET_TAG"]
+          ver = os.environ["TARGET_VERSION"]
+          upstream_pre = os.environ["TARGET_IS_PRERELEASE"].lower() == "true"
+          expected_apk = f"v2rayNG_{ver}-bypass_arm64-v8a.apk"
+          expected_sha = f"{expected_apk}.sha256"
+
+          proc = subprocess.run(
+              ["gh", "api", "-i", f"repos/{repo}/releases/tags/{tag}"],
+              capture_output=True, text=True
+          )
+          if proc.returncode != 0:
+              first_line = (proc.stdout.splitlines() or [""])[0]
+              if " 404 " in first_line or "HTTP 404" in proc.stderr:
+                  print(json.dumps({"status": "missing_or_draft", "id": ""}))
+                  sys.exit(0)
+              sys.stderr.write(proc.stderr or proc.stdout)
+              sys.exit(proc.returncode)
+
+          body = proc.stdout.split("\r\n\r\n", 1)[-1]
+          if body == proc.stdout:
+              body = proc.stdout.split("\n\n", 1)[-1]
+          rel = json.loads(body)
+          assets = rel.get("assets", [])
+          apk_ok = len([a for a in assets if a.get("name") == expected_apk and a.get("size", 0) > 0]) == 1
+          sha_ok = len([a for a in assets if a.get("name") == expected_sha and a.get("size", 0) > 0]) == 1
+          if (not rel.get("draft", False)) and apk_ok and sha_ok:
+              if rel.get("prerelease", False) and not upstream_pre:
+                  print(json.dumps({"status": "promote_to_stable", "id": str(rel["id"])}))
+              else:
+                  print(json.dumps({"status": "published_complete", "id": str(rel["id"])}))
+          else:
+              print(json.dumps({"status": "published_incomplete", "id": str(rel.get("id", ""))}))
+          PY
+          )"
+
+          REL_STATUS="$(printf '%s' "${REL_INFO}" | jq -r '.status')"
+          EXISTING_RELEASE_ID="$(printf '%s' "${REL_INFO}" | jq -r '.id')"
+          SHOULD_BUILD="false"
+          PROMOTE_ONLY="false"
+
+          if [[ "${REL_STATUS}" == "published_complete" ]]; then
+            echo "Complete release already published for ${TARGET_TAG}; nothing to do."
+          elif [[ "${REL_STATUS}" == "promote_to_stable" ]]; then
+            echo "Upstream promoted ${TARGET_TAG} from prerelease to stable; scheduling promote-only."
+            PROMOTE_ONLY="true"
+          elif [[ "${REL_STATUS}" == "published_incomplete" ]]; then
+            echo "::error::Published release ${TARGET_TAG} (id=${EXISTING_RELEASE_ID}) exists but is missing expected assets; inspect/delete it manually before retrying."
+            exit 1
+          else
+            echo "No published release for ${TARGET_TAG} (status=${REL_STATUS}); proceeding with build."
+            SHOULD_BUILD="true"
+          fi
+
+          {
+            echo "should_build=${SHOULD_BUILD}"
+            echo "promote_only=${PROMOTE_ONLY}"
+            echo "existing_release_id=${EXISTING_RELEASE_ID}"
+            echo "target_tag=${TARGET_TAG}"
+            echo "target_version=${TARGET_VERSION}"
+            echo "target_is_prerelease=${TARGET_IS_PRERELEASE}"
+            echo "upstream_url=${UPSTREAM_URL}"
+            echo "base_fork_sha=${BASE_FORK_SHA}"
+          } >> "${GITHUB_OUTPUT}"
+
+  promote-release:
+    name: Promote Prerelease to Stable
+    needs: resolve-target
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/feat/bypass-fork' && needs.resolve-target.outputs.promote_only == 'true'
+    permissions:
+      contents: write
+    steps:
+      - name: Promote existing fork prerelease to stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.resolve-target.outputs.existing_release_id }}
+          TARGET_TAG: ${{ needs.resolve-target.outputs.target_tag }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -X PATCH \
+            -F prerelease=false \
+            -f make_latest=true > /dev/null
+          echo "Promoted existing release ${TARGET_TAG} (id=${RELEASE_ID}) to stable latest."
+
+  build-unsigned:
+    name: Rebase, Test, and Build Unsigned APK
+    needs: resolve-target
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/feat/bypass-fork' && needs.resolve-target.outputs.should_build == 'true'
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      candidate_sha: ${{ steps.rebase.outputs.candidate_sha }}
+      rebased: ${{ steps.rebase.outputs.rebased }}
+      workflows_changed: ${{ steps.rebase.outputs.workflows_changed }}
+      xray_tag: ${{ steps.xray.outputs.xray_tag }}
+      xray_sha256: ${{ steps.xray.outputs.xray_sha256 }}
+      build_tools_version: ${{ steps.toolchain.outputs.build_tools_version }}
+      cmdline_tools_version: ${{ steps.toolchain.outputs.cmdline_tools_version }}
+      apk_name: ${{ steps.verify.outputs.apk_name }}
+      version_code: ${{ steps.verify.outputs.version_code }}
+
+    steps:
+      - name: Full checkout at resolved base SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.resolve-target.outputs.base_fork_sha }}
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+
+      - name: Fetch upstream tag and rebase if needed
+        id: rebase
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          TARGET_TAG: ${{ needs.resolve-target.outputs.target_tag }}
+          TARGET_VERSION: ${{ needs.resolve-target.outputs.target_version }}
+          BASE_FORK_SHA: ${{ needs.resolve-target.outputs.base_fork_sha }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/2dust/v2rayNG.git
+          git fetch --no-tags upstream \
+            "+refs/heads/master:refs/remotes/upstream/master" \
+            "+refs/tags/${TARGET_TAG}:refs/upstream-tags/${TARGET_TAG}"
+
+          REBASED="false"
+          if git merge-base --is-ancestor "refs/upstream-tags/${TARGET_TAG}" HEAD; then
+            echo "Upstream tag ${TARGET_TAG} is already an ancestor of HEAD; skipping rebase."
+          else
+            echo "Rebasing HEAD onto refs/upstream-tags/${TARGET_TAG}..."
+            if ! git rebase "refs/upstream-tags/${TARGET_TAG}"; then
+              CONFLICTS="$(git diff --name-only --diff-filter=U || true)"
+              git rebase --abort || true
+              echo "conflict_reported=true" >> "${GITHUB_ENV}"
+
+              ISSUE_TITLE="Rebase conflict on upstream v2rayNG ${TARGET_TAG}"
+              ISSUES_FILE="${RUNNER_TEMP}/open_issues.json"
+              gh issue list -R "${GITHUB_REPOSITORY}" --state open --limit 50 --json number,title > "${ISSUES_FILE}"
+              EXISTING_NUM="$(ISSUE_TITLE="${ISSUE_TITLE}" ISSUES_FILE="${ISSUES_FILE}" python3 -c 'import json,os,pathlib; t=os.environ["ISSUE_TITLE"]; xs=json.loads(pathlib.Path(os.environ["ISSUES_FILE"]).read_text()); print(next((str(x["number"]) for x in xs if x["title"]==t), ""))')"
+
+              if [[ -z "${EXISTING_NUM}" ]]; then
+                cat > "${RUNNER_TEMP}/conflict_issue.md" <<EOF
+          Automated rebase of \`feat/bypass-fork\` onto upstream \`2dust/v2rayNG\` tag \`${TARGET_TAG}\` hit merge conflicts.
+
+          ### Conflicting files
+          \`\`\`
+          ${CONFLICTS:-<unable to list conflicting files>}
+          \`\`\`
+
+          ### Local recovery commands
+          \`\`\`bash
+          git fetch --no-tags upstream "+refs/tags/${TARGET_TAG}:refs/upstream-tags/${TARGET_TAG}"
+          git checkout feat/bypass-fork
+          git rebase "refs/upstream-tags/${TARGET_TAG}"
+          # Resolve conflicts, run Gradle tests, then:
+          git push --force-with-lease origin feat/bypass-fork
+          \`\`\`
+
+          Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+                gh issue create -R "${GITHUB_REPOSITORY}" --title "${ISSUE_TITLE}" --body-file "${RUNNER_TEMP}/conflict_issue.md"
+              else
+                echo "Open conflict issue #${EXISTING_NUM} already exists; skipping duplicate creation."
+              fi
+              exit 1
+            fi
+            REBASED="true"
+          fi
+
+          BUILT_VERSION="$(python3 - <<'PY'
+          import re, pathlib
+          text = pathlib.Path("V2rayNG/app/build.gradle.kts").read_text(encoding="utf-8")
+          m = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', text, re.MULTILINE)
+          if not m:
+              raise SystemExit("Unable to extract versionName from V2rayNG/app/build.gradle.kts")
+          print(m.group(1))
+          PY
+          )"
+          if [[ "${BUILT_VERSION}" != "${TARGET_VERSION}" ]]; then
+            echo "::error::Post-rebase versionName (${BUILT_VERSION}) != expected target version (${TARGET_VERSION})."
+            exit 1
+          fi
+
+          CANDIDATE_SHA="$(git rev-parse HEAD)"
+          WORKFLOWS_CHANGED="false"
+          if [[ "${REBASED}" == "true" ]]; then
+            if ! git diff --quiet "${BASE_FORK_SHA}" "${CANDIDATE_SHA}" -- .github/workflows/; then
+              WORKFLOWS_CHANGED="true"
+            fi
+            git branch -f candidate "${CANDIDATE_SHA}"
+            git bundle create "${RUNNER_TEMP}/candidate.bundle" "${BASE_FORK_SHA}..refs/heads/candidate"
+            git bundle verify "${RUNNER_TEMP}/candidate.bundle"
+          fi
+
+          {
+            echo "candidate_sha=${CANDIDATE_SHA}"
+            echo "rebased=${REBASED}"
+            echo "workflows_changed=${WORKFLOWS_CHANGED}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Initialize submodules and capture native metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          git submodule sync --recursive
+          git submodule update --init --recursive
+          HEV_SHA="$(git rev-parse HEAD:hev-socks5-tunnel)"
+          echo "hev_sha=${HEV_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "hev-socks5-tunnel gitlink SHA: ${HEV_SHA}"
+
+      - name: Resolve Android toolchain versions from post-rebase build.yml
+        id: toolchain
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "${GITHUB_OUTPUT}"
+          import pathlib, re
+
+          text = pathlib.Path(".github/workflows/build.yml").read_text(encoding="utf-8")
+
+          m_cmd = re.search(r"cmdline-tools-version:\s*['\"]?([0-9]+)['\"]?", text)
+          m_pkg = re.search(r"packages:\s*['\"]([^'\"]+)['\"]", text)
+          m_ndk = re.search(r'"ndk;([0-9.]+)"', text)
+
+          if not (m_cmd and m_pkg and m_ndk):
+              raise SystemExit("Unable to parse Android SDK/NDK versions from .github/workflows/build.yml")
+
+          cmdline_ver = m_cmd.group(1)
+          packages = m_pkg.group(1).strip()
+          ndk_ver = m_ndk.group(1)
+
+          if not re.fullmatch(r"[0-9A-Za-z._; -]+", packages):
+              raise SystemExit(f"Unexpected SDK packages string: {packages}")
+
+          m_bt = re.search(r"build-tools;([0-9.]+)", packages)
+          if not m_bt:
+              raise SystemExit(f"Unable to parse build-tools version from packages: {packages}")
+
+          print(f"cmdline_tools_version={cmdline_ver}")
+          print(f"sdk_packages={packages}")
+          print(f"build_tools_version={m_bt.group(1)}")
+          print(f"ndk_version={ndk_ver}")
+          PY
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: ${{ steps.toolchain.outputs.cmdline_tools_version }}
+          packages: ${{ steps.toolchain.outputs.sdk_packages }}
+
+      - name: Restore cached libhevtun
+        id: cache-hevtun
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ github.workspace }}/libs
+          key: libhevtun-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.ndk_version }}-${{ steps.meta.outputs.hev_sha }}-${{ hashFiles('compile-hevtun.sh') }}
+
+      - name: Install NDK and build libhevtun on cache miss
+        if: steps.cache-hevtun.outputs.cache-hit != 'true'
+        env:
+          NDK_VERSION: ${{ steps.toolchain.outputs.ndk_version }}
+        run: |
+          set -euo pipefail
+          sdkmanager --channel=0 --install "ndk;${NDK_VERSION}" <<< $'y\ny\ny\ny\ny\n'
+          export NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          bash compile-hevtun.sh
+
+      - name: Stage native libraries and download verified libv2ray.aar
+        id: xray
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p V2rayNG/app/libs
+          cp -r libs/* V2rayNG/app/libs/
+
+          for lib in libhev-socks5-tunnel.so libhevsockstun.so; do
+            if [[ ! -f "V2rayNG/app/libs/arm64-v8a/${lib}" ]]; then
+              echo "::error::Missing staged native library V2rayNG/app/libs/arm64-v8a/${lib}"
+              exit 1
+            fi
+          done
+
+          git -C AndroidLibXrayLite fetch --tags --force origin
+          XRAY_TAG="$(git -C AndroidLibXrayLite describe --tags --exact-match HEAD)"
+          echo "Resolved exact AndroidLibXrayLite tag: ${XRAY_TAG}"
+
+          gh release download "${XRAY_TAG}" -R 2dust/AndroidLibXrayLite -p 'libv2ray.aar' -D V2rayNG/app/libs --clobber
+
+          ACTUAL_SHA256="$(sha256sum V2rayNG/app/libs/libv2ray.aar | awk '{print $1}')"
+          EXPECTED_DIGEST="$(gh api "repos/2dust/AndroidLibXrayLite/releases/tags/${XRAY_TAG}" --jq '.assets[] | select(.name == "libv2ray.aar") | .digest // ""')"
+          if [[ -z "${EXPECTED_DIGEST}" ]]; then
+            echo "::error::No release asset SHA-256 digest exposed by GitHub API for AndroidLibXrayLite ${XRAY_TAG}; refusing unverified AAR."
+            exit 1
+          fi
+          EXPECTED_SHA256="${EXPECTED_DIGEST#sha256:}"
+          if [[ "${ACTUAL_SHA256}" != "${EXPECTED_SHA256}" ]]; then
+            echo "::error::libv2ray.aar SHA-256 mismatch! expected=${EXPECTED_SHA256}, actual=${ACTUAL_SHA256}"
+            exit 1
+          fi
+          echo "Verified libv2ray.aar SHA-256: ${ACTUAL_SHA256}"
+
+          {
+            echo "xray_tag=${XRAY_TAG}"
+            echo "xray_sha256=${ACTUAL_SHA256}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+        with:
+          build-root-directory: ./V2rayNG
+
+      - name: Run unit tests and assemble unsigned release APK
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd V2rayNG
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod +x gradlew
+          ./gradlew --no-daemon --no-scan \
+            "-PBYPASS_UPDATE_API_URL=https://api.github.com/repos/${GITHUB_REPOSITORY}/releases" \
+            :app:testBypassDebugUnitTest \
+            :app:testPlaystoreDebugUnitTest \
+            :app:testFdroidDebugUnitTest \
+            :app:assemblePlaystoreDebug \
+            :app:assembleFdroidDebug \
+            :app:assembleBypassRelease -PABI_FILTERS=arm64-v8a
+
+      - name: Verify unsigned APK metadata and packaged native libraries
+        id: verify
+        env:
+          TARGET_VERSION: ${{ needs.resolve-target.outputs.target_version }}
+          BUILD_TOOLS_VERSION: ${{ steps.toolchain.outputs.build_tools_version }}
+        run: |
+          set -euo pipefail
+          APK_NAME="v2rayNG_${TARGET_VERSION}-bypass_arm64-v8a.apk"
+          APK_PATH="V2rayNG/app/build/outputs/apk/bypass/release/${APK_NAME}"
+          META_PATH="V2rayNG/app/build/outputs/apk/bypass/release/output-metadata.json"
+
+          test -f "${APK_PATH}"
+          test -f "${META_PATH}"
+
+          VERSION_CODE="$(TARGET_VERSION="${TARGET_VERSION}" APK_NAME="${APK_NAME}" META_PATH="${META_PATH}" python3 - <<'PY'
+          import json, os, pathlib
+          meta = json.loads(pathlib.Path(os.environ["META_PATH"]).read_text(encoding="utf-8"))
+          elements = meta.get("elements", [])
+          matches = [e for e in elements if e.get("outputFile") == os.environ["APK_NAME"]]
+          if len(matches) != 1:
+              raise SystemExit(f"Expected 1 matching APK in output-metadata.json, found {len(matches)}")
+          if matches[0].get("versionName") != os.environ["TARGET_VERSION"]:
+              raise SystemExit(f"Metadata versionName mismatch: {matches[0].get('versionName')}")
+          print(matches[0]["versionCode"])
+          PY
+          )"
+
+          AAPT2="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
+          BADGING_FILE="${RUNNER_TEMP}/apk_badging.txt"
+          "${AAPT2}" dump badging "${APK_PATH}" > "${BADGING_FILE}"
+          grep -Fq "package: name='com.v2ray.ang.bypass'" "${BADGING_FILE}"
+          grep -Fq "versionName='${TARGET_VERSION}'" "${BADGING_FILE}"
+
+          ENTRIES_FILE="${RUNNER_TEMP}/apk_entries.txt"
+          unzip -l "${APK_PATH}" > "${ENTRIES_FILE}"
+          for so in lib/arm64-v8a/libgojni.so lib/arm64-v8a/libhev-socks5-tunnel.so lib/arm64-v8a/libhevsockstun.so; do
+            if ! grep -Fq "${so}" "${ENTRIES_FILE}"; then
+              echo "::error::Missing ${so} in ${APK_PATH}"
+              exit 1
+            fi
+          done
+
+          mkdir -p "${RUNNER_TEMP}/handoff"
+          cp "${APK_PATH}" "${RUNNER_TEMP}/handoff/${APK_NAME}"
+          if [[ -f "${RUNNER_TEMP}/candidate.bundle" ]]; then
+            cp "${RUNNER_TEMP}/candidate.bundle" "${RUNNER_TEMP}/handoff/candidate.bundle"
+          fi
+
+          {
+            echo "apk_name=${APK_NAME}"
+            echo "version_code=${VERSION_CODE}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Upload unsigned handoff artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-bypass-handoff
+          path: ${{ runner.temp }}/handoff/
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Open deduplicated issue on build or test failure
+        if: failure() && env.conflict_reported != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          TARGET_TAG: ${{ needs.resolve-target.outputs.target_tag }}
+        run: |
+          set -euo pipefail
+          ISSUE_TITLE="CI build/test failure on upstream v2rayNG ${TARGET_TAG}"
+          ISSUES_FILE="${RUNNER_TEMP}/open_issues.json"
+          gh issue list -R "${GITHUB_REPOSITORY}" --state open --limit 50 --json number,title > "${ISSUES_FILE}"
+          EXISTING_NUM="$(ISSUE_TITLE="${ISSUE_TITLE}" ISSUES_FILE="${ISSUES_FILE}" python3 -c 'import json,os,pathlib; t=os.environ["ISSUE_TITLE"]; xs=json.loads(pathlib.Path(os.environ["ISSUES_FILE"]).read_text()); print(next((str(x["number"]) for x in xs if x["title"]==t), ""))')"
+          if [[ -z "${EXISTING_NUM}" ]]; then
+            cat > "${RUNNER_TEMP}/failure_issue.md" <<EOF
+          Automated build or unit tests failed for upstream \`2dust/v2rayNG\` tag \`${TARGET_TAG}\`.
+
+          Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+            gh issue create -R "${GITHUB_REPOSITORY}" --title "${ISSUE_TITLE}" --body-file "${RUNNER_TEMP}/failure_issue.md"
+          fi
+
+  sign-and-release:
+    name: Sign APK and Publish Release
+    needs: [resolve-target, build-unsigned]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/feat/bypass-fork' && needs.resolve-target.outputs.should_build == 'true'
+    environment: bypass-release
+    permissions:
+      contents: write
+      issues: write
+
+    steps:
+      - name: Guard against upstream workflow-file changes and validate toolchain tokens
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          REBASED: ${{ needs.build-unsigned.outputs.rebased }}
+          WORKFLOWS_CHANGED: ${{ needs.build-unsigned.outputs.workflows_changed }}
+          TARGET_TAG: ${{ needs.resolve-target.outputs.target_tag }}
+          CMDLINE_TOOLS_VERSION: ${{ needs.build-unsigned.outputs.cmdline_tools_version }}
+          BUILD_TOOLS_VERSION: ${{ needs.build-unsigned.outputs.build_tools_version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CMDLINE_TOOLS_VERSION}" =~ ^[0-9]+$ || ! "${BUILD_TOOLS_VERSION}" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "::error::Invalid Android toolchain version outputs: cmdline=${CMDLINE_TOOLS_VERSION}, build_tools=${BUILD_TOOLS_VERSION}"
+            exit 1
+          fi
+
+          if [[ "${REBASED}" == "true" && "${WORKFLOWS_CHANGED}" == "true" ]]; then
+            ISSUE_TITLE="Manual sync needed: upstream v2rayNG ${TARGET_TAG} modified .github/workflows"
+            ISSUES_FILE="${RUNNER_TEMP}/open_issues.json"
+            gh issue list -R "${GITHUB_REPOSITORY}" --state open --limit 50 --json number,title > "${ISSUES_FILE}"
+            EXISTING_NUM="$(ISSUE_TITLE="${ISSUE_TITLE}" ISSUES_FILE="${ISSUES_FILE}" python3 -c 'import json,os,pathlib; t=os.environ["ISSUE_TITLE"]; xs=json.loads(pathlib.Path(os.environ["ISSUES_FILE"]).read_text()); print(next((str(x["number"]) for x in xs if x["title"]==t), ""))')"
+            if [[ -z "${EXISTING_NUM}" ]]; then
+              cat > "${RUNNER_TEMP}/workflow_sync_issue.md" <<EOF
+          Upstream \`2dust/v2rayNG\` tag \`${TARGET_TAG}\` rebased cleanly and passed all unit tests and APK checks, but modified files under \`.github/workflows/\`.
+          For security (and because built-in \`GITHUB_TOKEN\` does not push workflow-file changes), workflow updates require a quick local review & sync before release publication:
+
+          \`\`\`bash
+          git fetch --no-tags upstream "+refs/tags/${TARGET_TAG}:refs/upstream-tags/${TARGET_TAG}"
+          git checkout feat/bypass-fork
+          git rebase "refs/upstream-tags/${TARGET_TAG}"
+          git diff origin/feat/bypass-fork..HEAD -- .github/workflows/
+          git push --force-with-lease origin feat/bypass-fork
+          \`\`\`
+
+          Once pushed, re-run \`Bypass Auto Release\` (or wait for the next daily run) to sign and publish \`${TARGET_TAG}\`.
+
+          Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+              gh issue create -R "${GITHUB_REPOSITORY}" --title "${ISSUE_TITLE}" --body-file "${RUNNER_TEMP}/workflow_sync_issue.md"
+            fi
+            echo "::error::Stopping before signing/publication: upstream ${TARGET_TAG} modified .github/workflows/ and requires manual sync."
+            exit 1
+          fi
+
+      - name: Download unsigned handoff artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-bypass-handoff
+          path: ${{ runner.temp }}/handoff
+
+      - name: Setup Java 21 for apksigner
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android Build Tools for zipalign and apksigner
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: ${{ needs.build-unsigned.outputs.cmdline_tools_version }}
+          packages: build-tools;${{ needs.build-unsigned.outputs.build_tools_version }}
+
+      - name: Align, sign, and verify APK against pinned certificate SHA-256
+        env:
+          BUILD_TOOLS_VERSION: ${{ needs.build-unsigned.outputs.build_tools_version }}
+          APK_NAME: ${{ needs.build-unsigned.outputs.apk_name }}
+          BYPASS_KEYSTORE_BASE64: ${{ secrets.BYPASS_KEYSTORE_BASE64 }}
+          BYPASS_KEYSTORE_PASSWORD: ${{ secrets.BYPASS_KEYSTORE_PASSWORD }}
+          BYPASS_KEYSTORE_ALIAS: ${{ secrets.BYPASS_KEYSTORE_ALIAS }}
+          BYPASS_KEY_PASSWORD: ${{ secrets.BYPASS_KEY_PASSWORD }}
+          BYPASS_SIGNING_CERT_SHA256: ${{ secrets.BYPASS_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          for var in BYPASS_KEYSTORE_BASE64 BYPASS_KEYSTORE_PASSWORD BYPASS_KEYSTORE_ALIAS BYPASS_KEY_PASSWORD BYPASS_SIGNING_CERT_SHA256; do
+            if [[ -z "${!var}" ]]; then
+              echo "::error::Missing required secret ${var} in bypass-release environment"
+              exit 1
+            fi
+          done
+
+          mkdir -p "${RUNNER_TEMP}/signed"
+          (
+            umask 077
+            printf '%s' "${BYPASS_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > "${RUNNER_TEMP}/release.jks"
+          )
+
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}"
+          UNSIGNED_APK="${RUNNER_TEMP}/handoff/${APK_NAME}"
+          ALIGNED_APK="${RUNNER_TEMP}/aligned.apk"
+          SIGNED_APK="${RUNNER_TEMP}/signed/${APK_NAME}"
+
+          "${BUILD_TOOLS}/zipalign" -f -P 16 4 "${UNSIGNED_APK}" "${ALIGNED_APK}"
+          "${BUILD_TOOLS}/apksigner" sign \
+            --ks "${RUNNER_TEMP}/release.jks" \
+            --ks-pass env:BYPASS_KEYSTORE_PASSWORD \
+            --key-pass env:BYPASS_KEY_PASSWORD \
+            --ks-key-alias "${BYPASS_KEYSTORE_ALIAS}" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "${SIGNED_APK}" \
+            "${ALIGNED_APK}"
+
+          VERIFY_FILE="${RUNNER_TEMP}/apksigner_verify.txt"
+          "${BUILD_TOOLS}/apksigner" verify --verbose --min-sdk-version 24 --print-certs "${SIGNED_APK}" > "${VERIFY_FILE}"
+          cat "${VERIFY_FILE}"
+          grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" "${VERIFY_FILE}"
+          grep -Fq "Number of signers: 1" "${VERIFY_FILE}"
+
+          VERIFY_FILE="${VERIFY_FILE}" EXPECTED_CERT="${BYPASS_SIGNING_CERT_SHA256}" python3 - <<'PY'
+          import os, pathlib, re
+          text = pathlib.Path(os.environ["VERIFY_FILE"]).read_text(encoding="utf-8")
+          expected = re.sub(r"[:\s]", "", os.environ["EXPECTED_CERT"]).lower()
+          digests = [m.lower() for m in re.findall(r"certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", text)]
+          if not digests:
+              raise SystemExit("No certificate SHA-256 digest found in apksigner output")
+          if any(d != expected for d in digests):
+              raise SystemExit(f"Signed APK certificate SHA-256 mismatch! expected={expected}, found={digests}")
+          print(f"Verified pinned signer certificate SHA-256: {expected}")
+          PY
+
+          (cd "${RUNNER_TEMP}/signed" && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+          cat "${RUNNER_TEMP}/signed/${APK_NAME}.sha256"
+
+      - name: Cleanup keystore from runner temp
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.jks" "${RUNNER_TEMP}/aligned.apk"
+
+      - name: Stage draft release and verify uploaded assets before pushing tag
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TARGET_TAG: ${{ needs.resolve-target.outputs.target_tag }}
+          TARGET_IS_PRERELEASE: ${{ needs.resolve-target.outputs.target_is_prerelease }}
+          UPSTREAM_URL: ${{ needs.resolve-target.outputs.upstream_url }}
+          APK_NAME: ${{ needs.build-unsigned.outputs.apk_name }}
+          VERSION_CODE: ${{ needs.build-unsigned.outputs.version_code }}
+          XRAY_TAG: ${{ needs.build-unsigned.outputs.xray_tag }}
+          XRAY_SHA256: ${{ needs.build-unsigned.outputs.xray_sha256 }}
+          CANDIDATE_SHA: ${{ needs.build-unsigned.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          SIGNED_APK="${RUNNER_TEMP}/signed/${APK_NAME}"
+          SHA_FILE="${RUNNER_TEMP}/signed/${APK_NAME}.sha256"
+
+          UPSTREAM_NOTES="$(gh api "repos/2dust/v2rayNG/releases/tags/${TARGET_TAG}" --jq '.body // ""')"
+          {
+            echo "## v2rayNG (Bypass) ${TARGET_TAG}"
+            echo ""
+            echo "- **Package ID:** \`com.v2ray.ang.bypass\` (side-by-side install; \`allowBypass()\` enabled by default)"
+            echo "- **ABI:** \`arm64-v8a\` only (\`versionCode=${VERSION_CODE}\`)"
+            echo "- **Source commit:** \`${CANDIDATE_SHA}\`"
+            echo "- **Upstream release:** [${TARGET_TAG}](${UPSTREAM_URL}) (prerelease: \`${TARGET_IS_PRERELEASE}\`)"
+            echo "- **AndroidLibXrayLite:** \`${XRAY_TAG}\` (\`libv2ray.aar\` SHA-256: \`${XRAY_SHA256}\`)"
+            echo ""
+            echo "### Upstream Release Notes"
+            echo ""
+            printf '%s\n' "${UPSTREAM_NOTES}"
+          } > "${RUNNER_TEMP}/release_notes.md"
+
+          ALL_RELEASES_FILE="${RUNNER_TEMP}/all_releases.json"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "${ALL_RELEASES_FILE}"
+
+          DRAFT_STATE="$(ALL_RELEASES_FILE="${ALL_RELEASES_FILE}" TARGET_TAG="${TARGET_TAG}" python3 - <<'PY'
+          import json, os, pathlib
+          pages = json.loads(pathlib.Path(os.environ["ALL_RELEASES_FILE"]).read_text(encoding="utf-8"))
+          releases = [r for page in pages for r in page]
+          matches = [r for r in releases if r.get("tag_name") == os.environ["TARGET_TAG"]]
+          published = [r for r in matches if not r.get("draft", False)]
+          if published:
+              print("PUBLISHED:" + str(published[0]["id"]))
+          else:
+              drafts = [r for r in matches if r.get("draft", False)]
+              if drafts:
+                  print("DRAFT:" + str(drafts[0]["id"]))
+              else:
+                  print("NONE:")
+          PY
+          )"
+
+          STATE_KIND="${DRAFT_STATE%%:*}"
+          RELEASE_ID="${DRAFT_STATE#*:}"
+
+          if [[ "${STATE_KIND}" == "PUBLISHED" ]]; then
+            echo "::error::Release ${TARGET_TAG} (id=${RELEASE_ID}) is already published; refusing to mutate live assets."
+            exit 1
+          fi
+
+          if [[ "${STATE_KIND}" == "NONE" ]]; then
+            CREATED_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/releases" \
+              -X POST \
+              -f tag_name="${TARGET_TAG}" \
+              -f name="v2rayNG (Bypass) ${TARGET_TAG}" \
+              -F body=@"${RUNNER_TEMP}/release_notes.md" \
+              -F draft=true \
+              -F prerelease="${TARGET_IS_PRERELEASE}")"
+            RELEASE_ID="$(printf '%s' "${CREATED_JSON}" | jq -r '.id')"
+            echo "Created draft release id=${RELEASE_ID} for ${TARGET_TAG}"
+          else
+            echo "Resuming existing draft release id=${RELEASE_ID} for ${TARGET_TAG}"
+            gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+              -X PATCH \
+              -f name="v2rayNG (Bypass) ${TARGET_TAG}" \
+              -F body=@"${RUNNER_TEMP}/release_notes.md" \
+              -F prerelease="${TARGET_IS_PRERELEASE}" > /dev/null
+          fi
+
+          # Remove any stale assets on the DRAFT release (paginated)
+          DRAFT_ASSETS_FILE="${RUNNER_TEMP}/draft_assets.json"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" > "${DRAFT_ASSETS_FILE}"
+          STALE_IDS="$(DRAFT_ASSETS_FILE="${DRAFT_ASSETS_FILE}" APK_NAME="${APK_NAME}" python3 - <<'PY'
+          import json, os, pathlib
+          pages = json.loads(pathlib.Path(os.environ["DRAFT_ASSETS_FILE"]).read_text(encoding="utf-8"))
+          assets = [a for page in pages for a in page]
+          targets = {os.environ["APK_NAME"], os.environ["APK_NAME"] + ".sha256"}
+          for a in assets:
+              if a.get("name") in targets:
+                  print(a["id"])
+          PY
+          )"
+          while IFS= read -r aid; do
+            [[ -n "${aid}" ]] || continue
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${aid}"
+          done <<< "${STALE_IDS}"
+
+          UPLOAD_URL="https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets"
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary "@${SIGNED_APK}" \
+            "${UPLOAD_URL}?name=${APK_NAME}" > /dev/null
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Content-Type: text/plain" \
+            --data-binary "@${SHA_FILE}" \
+            "${UPLOAD_URL}?name=${APK_NAME}.sha256" > /dev/null
+
+          # Verify exact uploaded byte sizes & digests before pushing tag or promoting draft
+          EXPECTED_APK_SIZE="$(stat -c%s "${SIGNED_APK}")"
+          EXPECTED_SHA_SIZE="$(stat -c%s "${SHA_FILE}")"
+          EXPECTED_APK_SHA256="$(sha256sum "${SIGNED_APK}" | awk '{print $1}')"
+          EXPECTED_SHA_SHA256="$(sha256sum "${SHA_FILE}" | awk '{print $1}')"
+          VERIFY_REL_FILE="${RUNNER_TEMP}/verify_release.json"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" > "${VERIFY_REL_FILE}"
+
+          VERIFY_REL_FILE="${VERIFY_REL_FILE}" \
+            APK_NAME="${APK_NAME}" \
+            EXPECTED_APK_SIZE="${EXPECTED_APK_SIZE}" \
+            EXPECTED_SHA_SIZE="${EXPECTED_SHA_SIZE}" \
+            EXPECTED_APK_SHA256="${EXPECTED_APK_SHA256}" \
+            EXPECTED_SHA_SHA256="${EXPECTED_SHA_SHA256}" \
+            python3 - <<'PY'
+          import json, os, pathlib
+          rel = json.loads(pathlib.Path(os.environ["VERIFY_REL_FILE"]).read_text(encoding="utf-8"))
+          apk = os.environ["APK_NAME"]
+          sha = f"{apk}.sha256"
+          assets = {a["name"]: a for a in rel.get("assets", [])}
+          for name, exp_size, exp_digest in [
+              (apk, int(os.environ["EXPECTED_APK_SIZE"]), os.environ["EXPECTED_APK_SHA256"]),
+              (sha, int(os.environ["EXPECTED_SHA_SIZE"]), os.environ["EXPECTED_SHA_SHA256"]),
+          ]:
+              a = assets.get(name)
+              if not a or a.get("size") != exp_size:
+                  raise SystemExit(f"Asset {name} missing or size mismatch: expected={exp_size}, got={a}")
+              digest = a.get("digest") or ""
+              if digest and digest.removeprefix("sha256:") != exp_digest:
+                  raise SystemExit(f"Asset {name} digest mismatch: expected={exp_digest}, got={digest}")
+          print("Verified draft release asset sizes and digests.")
+          PY
+
+          echo "release_id=${RELEASE_ID}" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout repository for atomic branch/tag push
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: feat/bypass-fork
+          fetch-depth: 0
+          submodules: false
+          token: ${{ github.token }}
+          persist-credentials: true
+
+      - name: Push verified commit and release tag atomically
+        env:
+          REBASED: ${{ needs.build-unsigned.outputs.rebased }}
+          BASE_FORK_SHA: ${{ needs.resolve-target.outputs.base_fork_sha }}
+          CANDIDATE_SHA: ${{ needs.build-unsigned.outputs.candidate_sha }}
+          TARGET_TAG: ${{ needs.resolve-target.outputs.target_tag }}
+        run: |
+          set -euo pipefail
+
+          CURRENT_REMOTE_HEAD="$(git ls-remote origin refs/heads/feat/bypass-fork | awk '{print $1}')"
+          if [[ "${CURRENT_REMOTE_HEAD}" != "${BASE_FORK_SHA}" ]]; then
+            echo "::error::Remote feat/bypass-fork moved from ${BASE_FORK_SHA} to ${CURRENT_REMOTE_HEAD} during build; aborting stale publish."
+            exit 1
+          fi
+
+          if [[ "${REBASED}" == "true" ]]; then
+            git fetch "${RUNNER_TEMP}/handoff/candidate.bundle" "refs/heads/candidate:refs/heads/candidate"
+            ACTUAL_SHA="$(git rev-parse refs/heads/candidate)"
+            if [[ "${ACTUAL_SHA}" != "${CANDIDATE_SHA}" ]]; then
+              echo "::error::Bundle SHA mismatch! expected=${CANDIDATE_SHA}, actual=${ACTUAL_SHA}"
+              exit 1
+            fi
+          fi
+
+          EXISTING_TAG_SHA="$(git ls-remote --tags origin "refs/tags/${TARGET_TAG}" | awk '{print $1}')"
+          if [[ -n "${EXISTING_TAG_SHA}" ]]; then
+            if [[ "${EXISTING_TAG_SHA}" != "${CANDIDATE_SHA}" ]]; then
+              echo "::error::Remote tag ${TARGET_TAG} already points to ${EXISTING_TAG_SHA}, refusing to overwrite with ${CANDIDATE_SHA}."
+              exit 1
+            fi
+            if [[ "${REBASED}" == "true" ]]; then
+              git push --force-with-lease="refs/heads/feat/bypass-fork:${BASE_FORK_SHA}" origin "${CANDIDATE_SHA}:refs/heads/feat/bypass-fork"
+            fi
+          else
+            if [[ "${REBASED}" == "true" ]]; then
+              git push --atomic --force-with-lease="refs/heads/feat/bypass-fork:${BASE_FORK_SHA}" origin \
+                "${CANDIDATE_SHA}:refs/heads/feat/bypass-fork" \
+                "${CANDIDATE_SHA}:refs/tags/${TARGET_TAG}"
+            else
+              git push origin "${CANDIDATE_SHA}:refs/tags/${TARGET_TAG}"
+            fi
+          fi
+
+          VERIFIED_TAG_SHA="$(git ls-remote --tags origin "refs/tags/${TARGET_TAG}" | awk '{print $1}')"
+          if [[ "${VERIFIED_TAG_SHA}" != "${CANDIDATE_SHA}" ]]; then
+            echo "::error::Remote tag verification failed! expected=${CANDIDATE_SHA}, actual=${VERIFIED_TAG_SHA}"
+            exit 1
+          fi
+
+      - name: Promote verified draft release to published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_ID: ${{ steps.draft.outputs.release_id }}
+          TARGET_TAG: ${{ needs.resolve-target.outputs.target_tag }}
+          TARGET_IS_PRERELEASE: ${{ needs.resolve-target.outputs.target_is_prerelease }}
+          CANDIDATE_SHA: ${{ needs.build-unsigned.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          MAKE_LATEST="true"
+          if [[ "${TARGET_IS_PRERELEASE}" == "true" ]]; then
+            MAKE_LATEST="false"
+          fi
+
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -X PATCH \
+            -f target_commitish="${CANDIDATE_SHA}" \
+            -F draft=false \
+            -F prerelease="${TARGET_IS_PRERELEASE}" \
+            -f make_latest="${MAKE_LATEST}" > /dev/null
+          echo "Published release ${TARGET_TAG} (id=${RELEASE_ID}, prerelease=${TARGET_IS_PRERELEASE}, make_latest=${MAKE_LATEST})"
+
+      - name: Close open recovery issues for published tag
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TARGET_TAG: ${{ needs.resolve-target.outputs.target_tag }}
+          CANDIDATE_SHA: ${{ needs.build-unsigned.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          ISSUES_FILE="${RUNNER_TEMP}/open_issues_close.json"
+          gh issue list -R "${GITHUB_REPOSITORY}" --state open --limit 50 --json number,title > "${ISSUES_FILE}"
+          for title in \
+            "Rebase conflict on upstream v2rayNG ${TARGET_TAG}" \
+            "CI build/test failure on upstream v2rayNG ${TARGET_TAG}" \
+            "Manual sync needed: upstream v2rayNG ${TARGET_TAG} modified .github/workflows"
+          do
+            ISSUE_NUM="$(T="${title}" ISSUES_FILE="${ISSUES_FILE}" python3 -c 'import json,os,pathlib; t=os.environ["T"]; xs=json.loads(pathlib.Path(os.environ["ISSUES_FILE"]).read_text()); print(next((str(x["number"]) for x in xs if x["title"]==t), ""))')"
+            if [[ -n "${ISSUE_NUM}" ]]; then
+              gh issue close "${ISSUE_NUM}" -R "${GITHUB_REPOSITORY}" \
+                --comment "Resolved: published release \`${TARGET_TAG}\` from commit \`${CANDIDATE_SHA}\`."
+            fi
+          done

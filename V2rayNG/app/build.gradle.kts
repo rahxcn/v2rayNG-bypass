@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -53,23 +55,46 @@ android {
     }
 
     flavorDimensions.add("distribution")
+    val upstreamUpdateApiUrl = "https://api.github.com/repos/2dust/v2rayNG/releases"
+    val explicitBypassUpdateApiUrl = providers.gradleProperty("BYPASS_UPDATE_API_URL")
+        .orNull
+        ?.trim()
+        ?.removeSurrounding("\"")
+        ?.trimEnd('/')
+    val bypassUpdateApiUrl = explicitBypassUpdateApiUrl
+        ?: "https://api.github.com/repos/rahxcn/v2rayNG-bypass/releases"
+    val parsedBypassUpdateUri = runCatching { URI(bypassUpdateApiUrl) }.getOrNull()
+    require(
+        parsedBypassUpdateUri != null &&
+            parsedBypassUpdateUri.scheme == "https" &&
+            !parsedBypassUpdateUri.host.isNullOrBlank() &&
+            parsedBypassUpdateUri.userInfo == null &&
+            parsedBypassUpdateUri.rawQuery == null &&
+            parsedBypassUpdateUri.rawFragment == null &&
+            bypassUpdateApiUrl.none { it == '"' || it == '\\' || it.isWhitespace() }
+    ) {
+        "BYPASS_UPDATE_API_URL must be a path-only https:// URL without query, fragment, quotes, backslashes, or whitespace"
+    }
     productFlavors {
         create("fdroid") {
             dimension = "distribution"
             applicationIdSuffix = ".fdroid"
             buildConfigField("String", "DISTRIBUTION", "\"F-Droid\"")
             buildConfigField("boolean", "ALLOW_BYPASS_DEFAULT", "false")
+            buildConfigField("String", "UPDATE_API_URL", "\"$upstreamUpdateApiUrl\"")
         }
         create("playstore") {
             dimension = "distribution"
             buildConfigField("String", "DISTRIBUTION", "\"Play Store\"")
             buildConfigField("boolean", "ALLOW_BYPASS_DEFAULT", "false")
+            buildConfigField("String", "UPDATE_API_URL", "\"$upstreamUpdateApiUrl\"")
         }
         create("bypass") {
             dimension = "distribution"
             applicationIdSuffix = ".bypass"
             buildConfigField("String", "DISTRIBUTION", "\"Bypass Fork\"")
             buildConfigField("boolean", "ALLOW_BYPASS_DEFAULT", "true")
+            buildConfigField("String", "UPDATE_API_URL", "\"$bypassUpdateApiUrl\"")
         }
     }
 
@@ -173,6 +198,9 @@ android {
             // The key is @API(status = EXPERIMENTAL) in JUnit 6; after a JUnit upgrade, check
             // that a temporary `@Test fun probe() = 1` still fails the unit test task.
             it.systemProperty("junit.platform.discovery.issue.severity.critical", "WARNING")
+            if (explicitBypassUpdateApiUrl != null) {
+                it.systemProperty("overrideBypassUpdateApiUrl", explicitBypassUpdateApiUrl)
+            }
         }
     }
 
